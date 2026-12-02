@@ -1,0 +1,61 @@
+# Render Blueprint for the backend API (Express + Prisma). See DEPLOYMENT.md
+# section 12 for the full Vercel + Render + Aiven procedure.
+#
+# - Migrations are NOT run here: not in the build, not at startup. Run
+#   `pnpm run db:migrate` once per release from a trusted machine before
+#   deploying (DEPLOYMENT.md 12.3). Never migrate dev/reset, db push or db:seed.
+# - Variables with `sync: false` are prompted for in the dashboard when the
+#   Blueprint is created; their values are never stored in this file.
+# - The Aiven CA certificate is a Secret File added in the dashboard
+#   (aiven-ca.pem -> /etc/secrets/aiven-ca.pem); Blueprints cannot define it.
+services:
+  - type: web
+    name: ecommerce-api # becomes <name>.onrender.com if available; frontend/vercel.json must point at the real URL
+    runtime: node
+    plan: free
+    rootDir: backend
+    # Deploy manually, after the release's migrations have been applied.
+    autoDeploy: false
+    buildCommand: npm install -g pnpm@11.28.2 && pnpm install --frozen-lockfile && pnpm run prisma:generate
+    # node directly (not pnpm start) so Render's SIGTERM reaches the graceful shutdown in server.js.
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.17.0
+      - key: NODE_ENV
+        value: production
+      # Database (Aiven MySQL): URL without any ?ssl-mode / ssl* parameter.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+      - key: DATABASE_SSL_CA
+        value: /etc/secrets/aiven-ca.pem
+      # Auth
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      # Measured after the first deploy, never guessed (DEPLOYMENT.md 12.4).
+      - key: TRUST_PROXY
+        sync: false
+      # Same-site via the Vercel /api rewrite.
+      - key: COOKIE_SAME_SITE
+        value: lax
+      # Email (production default would be "disabled")
+      - key: MAIL_PROVIDER
+        value: smtp
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      # Off until the Razorpay test-mode checks pass (DEPLOYMENT.md section 11).
+      - key: RESERVATION_EXPIRY_WORKER
+        value: "false"

@@ -1106,3 +1106,184 @@ run with the expiry worker off (`tests/helpers.js`).
 `tests/config.test.js` checks `prisma migrate status` against the test database
 named by `TEST_DATABASE_URL`, not the development database, and skips only that
 check when the variable is unset.
+
+## 12. Vercel + Render + Aiven
+
+Frontend on Vercel, API on Render (free plan), MySQL on Aiven. Everything in
+sections 1–11 still applies; this section only adds what is specific to these
+hosts.
+
+### 12.1 Layout: one site through a Vercel rewrite
+
+The browser talks only to the Vercel domain. `frontend/vercel.json` proxies
+`/api/*` to Render, then falls back to `index.html` for every other path
+(section 6). Because the API is reached on the frontend's own origin:
+
+- the `refreshToken` cookie is first-party (`COOKIE_SAME_SITE=lax`,
+  `COOKIE_DOMAIN` unset);
+- `CLIENT_URL` and the host in `VITE_API_URL` are the **same** Vercel origin.
+
+Replace `REPLACE-WITH-RENDER-SERVICE` in `frontend/vercel.json` with the real
+Render service host before deploying the frontend. The `/api/:path*` rule must
+stay before the `/(.*)` fallback.
+
+Vercel **preview** deployments have other origins and cannot sign in (CORS
+allows only `CLIENT_URL`, and `VITE_API_URL` is compiled in). Test on the
+production domain.
+
+### 12.2 Host settings
+
+**Vercel** (project settings):
+
+| Setting | Value |
+|---|---|
+| Root Directory | `frontend` |
+| Framework Preset | Vite |
+| Install Command | `npx --yes pnpm@11.28.2 install --frozen-lockfile` |
+| Build Command | `pnpm run build` |
+| Output Directory | `dist` |
+| Node.js Version | 22.x |
+
+**Render**: `render.yaml` (repository root) defines the service: root
+directory `backend`, Node `22.17.0` (`NODE_VERSION`), build
+`npm install -g pnpm@11.28.2 && pnpm install --frozen-lockfile && pnpm run prisma:generate`,
+start `node server.js`, health check `/api/health`, auto-deploy off. Check the
+first build log shows pnpm `11.28.2`.
+
+### 12.3 Production migrations on the free plan
+
+Render's Pre-Deploy Command (the natural place for `db:migrate`) is not
+available on the free plan, and migrations must not run at application
+startup (several instances or restarts would each run them). `render.yaml`
+therefore runs **no** migration: not in the build, not at start. Instead,
+run `pnpm run db:migrate` (`prisma migrate deploy`) **once per release, from
+one trusted machine, before deploying the code** (section 8 backup first).
+Auto-deploy is off so new code never goes live before its migration.
+
+Requirements on that machine: this repository at the commit being released,
+`pnpm install --frozen-lockfile` done in `backend/`, and the Aiven CA
+certificate saved locally (outside the repository).
+
+Bash:
+
+```sh
+cd backend
+read -rs PROD_DATABASE_URL          # paste the Aiven URL (no ?ssl-mode); not echoed or saved
+export NODE_ENV=production DATABASE_SSL=true DATABASE_SSL_CA=/path/to/aiven-ca.pem
+DATABASE_URL="$PROD_DATABASE_URL" pnpm exec prisma migrate status   # read-only
+# Stop unless it names the Aiven host and database and lists only the expected pending migrations.
+DATABASE_URL="$PROD_DATABASE_URL" pnpm run db:migrate
+unset PROD_DATABASE_URL NODE_ENV DATABASE_SSL DATABASE_SSL_CA
+```
+
+PowerShell:
+
+```powershell
+cd backend
+$secure = Read-Host -AsSecureString "Production DATABASE_URL"
+$env:DATABASE_URL = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+$env:NODE_ENV = "production"; $env:DATABASE_SSL = "true"; $env:DATABASE_SSL_CA = "C:\path\to\aiven-ca.pem"
+pnpm exec prisma migrate status
+# Stop unless it names the Aiven host and database and lists only the expected pending migrations.
+pnpm run db:migrate
+Remove-Item Env:DATABASE_URL, Env:NODE_ENV, Env:DATABASE_SSL, Env:DATABASE_SSL_CA; Remove-Variable secure
+```
+
+- **Always run `migrate status` first and read the host it prints.**
+  `prisma.config.js` loads `backend/.env`; if `DATABASE_URL` ends up empty or
+  unset in the shell (PowerShell removes a variable set to `""`), the
+  development database from `.env` would be used instead.
+- Never `prisma migrate dev`, `migrate reset`, `db push` or `pnpm run db:seed`
+  against production (see the top of this file).
+- Release order: backup → `migrate status` → `db:migrate` → manual deploy on
+  Render → deploy Vercel.
+
+### 12.4 Measuring `TRUST_PROXY` (do not guess it)
+
+`TRUST_PROXY` is required in production and sets the client IP used by the
+access log and every rate limit. Requests through the rewrite pass Vercel's
+proxy and Render's load balancer; the hop count must be measured.
+
+Before announcing the site:
+
+1. Find your machine's public IP address.
+2. In Render, set `TRUST_PROXY=1` (saving restarts the service).
+3. From that machine, send a read-only request through Vercel with a fake
+   forwarded address (`203.0.113.7` is a reserved documentation address):
+   ```sh
+   curl -s -o /dev/null -w "%{http_code}\n" -H "X-Forwarded-For: 203.0.113.7" https://<vercel-domain>/api/health
+   ```
+4. In the Render logs, read the first field of that request's `combined` log
+   line (`req.ip`):
+   - **your public IP**: this value is right; stop;
+   - **`203.0.113.7`**: the value is too high (clients could pick their IP);
+     lower it;
+   - **another address** (a proxy): raise the value by 1 and repeat 3–4.
+
+   The correct value is the smallest one that shows your real IP, and the fake
+   address must never appear.
+5. Repeat step 3 against `https://<service>.onrender.com/api/health` (direct,
+   bypassing Vercel) with the final value and record the result. If the
+   direct request logs `203.0.113.7`, anyone calling Render directly can
+   choose their rate-limit IP; this is a known limitation of this layout (see
+   the risks in the deployment review), not a reason to lower the value
+   below what step 4 found.
+
+### 12.5 Environment variable checklist
+
+Values are never written here. **Secret** = store only in the host's
+environment settings; never commit, log or share it.
+
+**Render: environment variables** (`render.yaml` sets the fixed ones; the
+`sync: false` ones are prompted for when the Blueprint is created)
+
+| Variable | Set by | Secret | Value / source |
+|---|---|---|---|
+| `NODE_VERSION` | render.yaml | No | `22.17.0` |
+| `NODE_ENV` | render.yaml | No | `production` |
+| `DATABASE_URL` | dashboard | **Yes** | Aiven service URI, `mysql://USER:PASSWORD@HOST:PORT/DATABASE`, with Aiven's `?ssl-mode=…` removed (any `ssl*` parameter is rejected); URL-encode the password |
+| `DATABASE_SSL` | render.yaml | No | `true` |
+| `DATABASE_SSL_CA` | render.yaml | No | `/etc/secrets/aiven-ca.pem` (the Secret File below) |
+| `JWT_ACCESS_SECRET` | dashboard | **Yes** | New random value, ≥ 32 characters (section 2 command); not the development one |
+| `JWT_REFRESH_SECRET` | dashboard | **Yes** | Another new random value, ≥ 32 characters, different from the access secret |
+| `CLIENT_URL` | dashboard | No | The Vercel production origin, `https://…`, no trailing slash |
+| `TRUST_PROXY` | dashboard | No | Measured per 12.4 |
+| `COOKIE_SAME_SITE` | render.yaml | No | `lax` |
+| `MAIL_PROVIDER` | render.yaml | No | `smtp` |
+| `SMTP_HOST` | dashboard | No | Your SMTP provider's host |
+| `SMTP_USER` | dashboard | No | SMTP user name (set together with `SMTP_PASS`) |
+| `SMTP_PASS` | dashboard | **Yes** | SMTP password / API key |
+| `MAIL_FROM` | dashboard | No | Sender on a domain verified with the SMTP provider, e.g. `Shop <no-reply@your-domain>` |
+| `RESERVATION_EXPIRY_WORKER` | render.yaml | No | `false` until the section 11 test-mode checks pass, then `true` |
+| `SMTP_PORT`, `SMTP_SECURE` | dashboard, optional | No | Only if the provider needs other than 587 / STARTTLS |
+| `APP_NAME` | dashboard, optional | No | Shop name in emails (default "E-Commerce") |
+| `RAZORPAY_KEY_ID` | dashboard, optional | No | `rzp_test_…` until tested, then `rzp_live_…`; omit all three Razorpay variables for cash on delivery only |
+| `RAZORPAY_KEY_SECRET` | dashboard, optional | **Yes** | Set together with the key id |
+| `RAZORPAY_WEBHOOK_SECRET` | dashboard, required with the keys | **Yes** | New value ≥ 16 characters, different from the key secret, also typed into the Razorpay webhook |
+| `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN`, `SESSION_ABSOLUTE_EXPIRES_IN`, `RESERVATION_CREATED_CUTOFF`, `REFUND_WORKER` | optional | No | Defaults `15m`, `7d`, `30d`, `2h`, `true` |
+| `PORT` | **do not set** | No | Render provides it |
+| `COOKIE_SECURE`, `COOKIE_DOMAIN` | **do not set** | No | Secure is on by default in production; the cookie belongs to the Vercel host |
+
+**Render: Secret Files**
+
+| File name | Path at runtime | Content |
+|---|---|---|
+| `aiven-ca.pem` | `/etc/secrets/aiven-ca.pem` | The CA certificate downloaded from the Aiven service's overview page (PEM). Not a private key, but keep it with the other deployment secrets. |
+
+**Vercel: environment variables** (Production environment)
+
+| Variable | Secret | Value |
+|---|---|---|
+| `VITE_API_URL` | No (public; compiled into the bundle, so never put a secret in any `VITE_` variable) | `https://<vercel-production-domain>/api`, the same origin as `CLIENT_URL` plus `/api` |
+
+### 12.6 Free-plan behaviour
+
+- The service sleeps when idle; the first request after that waits for it to
+  start. The frontend's request timeout is 60 seconds
+  (`frontend/src/config/api.js`) and requests are never retried, so a slow
+  first order placement is not sent twice (and the order endpoint empties the
+  cart, so a second click after a timeout cannot create a second order from
+  it).
+- While asleep, the reservation, refund and reconciliation workers do not
+  run; they catch up on the first sweep after waking.
+- Rate-limit counters reset whenever the instance restarts or sleeps.
