@@ -20,8 +20,9 @@ matches the current code; the file and setting names are the source of truth.
   install 11.28.2 on the build machine (e.g. `npm install -g pnpm@11.28.2`)
   and check `pnpm --version` prints `11.28.2` in both directories. Install with
   `--frozen-lockfile` so the committed lockfiles are used exactly.
-- MySQL 8.4, an empty database (first deploy) or one migrated by this project,
-  and a database user with the privileges to create and alter tables.
+- MySQL 8.4 (or TiDB Cloud Starter with `DATABASE_TIDB=true`, section 12.7),
+  an empty database (first deploy) or one migrated by this project, and a
+  database user with the privileges to create and alter tables.
 - Outbound HTTPS from the backend build machine during `pnpm install`: the
   `@prisma/engines` install script downloads the Prisma schema engine for the
   current platform (it is needed by `pnpm run db:migrate`).
@@ -40,6 +41,7 @@ a list of problems, naming variables only, never values.
 | `DATABASE_URL` | Yes | `mysql://USER:PASSWORD@HOST:3306/DATABASE`. Must **not** contain `ssl*` query parameters; TLS is configured only with `DATABASE_SSL`/`DATABASE_SSL_CA` (prisma commands reject them). URL-encode special characters in the password. |
 | `DATABASE_SSL` | Yes | **`true`** in production: TLS with certificate and host name verification (see section 5). Leaving it unset is rejected in production. `false` (plaintext) is not a supported production setting; see the security exception in section 5. |
 | `DATABASE_SSL_CA` | When the DB certificate is not signed by a public CA | Path to a PEM file with the CA certificate. Only valid with `DATABASE_SSL=true`; must be a readable PEM certificate. |
+| `DATABASE_TIDB` | When the database is TiDB | `true` adds TiDB session settings (READ-COMMITTED, shared-lock promotion) to every pooled connection (section 12.7). Unset or `false` for MySQL. Anything else is rejected at startup. |
 | `JWT_ACCESS_SECRET` | Yes | Random secret, at least 32 characters. |
 | `JWT_REFRESH_SECRET` | Yes | Different random secret, at least 32 characters. |
 | `JWT_ACCESS_EXPIRES_IN` | No (default `15m`) | Access-token lifetime, e.g. `15m`. Must be a duration with a unit (`15m`, `1h`, `7d`); bare numbers are rejected at startup (jsonwebtoken would read `900` as milliseconds). |
@@ -1107,10 +1109,12 @@ run with the expiry worker off (`tests/helpers.js`).
 named by `TEST_DATABASE_URL`, not the development database, and skips only that
 check when the variable is unset.
 
-## 12. Vercel + Render + Aiven
+## 12. Vercel + Render + TiDB Cloud Starter
 
-Frontend on Vercel, API on Render (free plan), MySQL on Aiven. Everything in
-sections 1–11 still applies; this section only adds what is specific to these
+Frontend on Vercel, API on Render (free plan), database on TiDB Cloud Starter
+(MySQL-compatible; Prisma keeps `provider = "mysql"` and the same 15
+migrations). Everything in sections 1–11 still applies, except where 12.7
+lists a TiDB difference; this section only adds what is specific to these
 hosts.
 
 ### 12.1 Layout: one site through a Vercel rewrite
@@ -1161,17 +1165,18 @@ one trusted machine, before deploying the code** (section 8 backup first).
 Auto-deploy is off so new code never goes live before its migration.
 
 Requirements on that machine: this repository at the commit being released,
-`pnpm install --frozen-lockfile` done in `backend/`, and the Aiven CA
-certificate saved locally (outside the repository).
+`pnpm install --frozen-lockfile` done in `backend/`, and outbound access to the
+TiDB endpoint (port 4000). No CA file is needed (12.7).
 
 Bash:
 
 ```sh
 cd backend
-read -rs PROD_DATABASE_URL          # paste the Aiven URL (no ?ssl-mode); not echoed or saved
-export NODE_ENV=production DATABASE_SSL=true DATABASE_SSL_CA=/path/to/aiven-ca.pem
+read -rs PROD_DATABASE_URL          # paste the TiDB URL (12.7); not echoed or saved
+export NODE_ENV=production DATABASE_SSL=true DATABASE_SSL_CA=   # empty CA: public CAs, and .env cannot supply one
 DATABASE_URL="$PROD_DATABASE_URL" pnpm exec prisma migrate status   # read-only
-# Stop unless it names the Aiven host and database and lists only the expected pending migrations.
+# Stop unless it names the TiDB host (…tidbcloud.com:4000) and production database
+# and lists only the expected pending migrations.
 DATABASE_URL="$PROD_DATABASE_URL" pnpm run db:migrate
 unset PROD_DATABASE_URL NODE_ENV DATABASE_SSL DATABASE_SSL_CA
 ```
@@ -1182,17 +1187,23 @@ PowerShell:
 cd backend
 $secure = Read-Host -AsSecureString "Production DATABASE_URL"
 $env:DATABASE_URL = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
-$env:NODE_ENV = "production"; $env:DATABASE_SSL = "true"; $env:DATABASE_SSL_CA = "C:\path\to\aiven-ca.pem"
+$env:NODE_ENV = "production"; $env:DATABASE_SSL = "true"
 pnpm exec prisma migrate status
-# Stop unless it names the Aiven host and database and lists only the expected pending migrations.
+# Stop unless it names the TiDB host (…tidbcloud.com:4000) and production database
+# and lists only the expected pending migrations.
 pnpm run db:migrate
-Remove-Item Env:DATABASE_URL, Env:NODE_ENV, Env:DATABASE_SSL, Env:DATABASE_SSL_CA; Remove-Variable secure
+Remove-Item Env:DATABASE_URL, Env:NODE_ENV, Env:DATABASE_SSL; Remove-Variable secure
 ```
 
 - **Always run `migrate status` first and read the host it prints.**
   `prisma.config.js` loads `backend/.env`; if `DATABASE_URL` ends up empty or
   unset in the shell (PowerShell removes a variable set to `""`), the
-  development database from `.env` would be used instead.
+  development database from `.env` would be used instead. On PowerShell, also
+  make sure `backend/.env` has no `DATABASE_SSL_CA` value (it would be used
+  for the TiDB connection and fail verification).
+- `DATABASE_TIDB` is not needed here: it only configures the application's
+  connection pool. Migrations are plain DDL and run through Prisma's own
+  migration engine.
 - Never `prisma migrate dev`, `migrate reset`, `db push` or `pnpm run db:seed`
   against production (see the top of this file).
 - Release order: backup → `migrate status` → `db:migrate` → manual deploy on
@@ -1241,9 +1252,10 @@ environment settings; never commit, log or share it.
 |---|---|---|---|
 | `NODE_VERSION` | render.yaml | No | `22.17.0` |
 | `NODE_ENV` | render.yaml | No | `production` |
-| `DATABASE_URL` | dashboard | **Yes** | Aiven service URI, `mysql://USER:PASSWORD@HOST:PORT/DATABASE`, with Aiven's `?ssl-mode=…` removed (any `ssl*` parameter is rejected); URL-encode the password |
-| `DATABASE_SSL` | render.yaml | No | `true` |
-| `DATABASE_SSL_CA` | render.yaml | No | `/etc/secrets/aiven-ca.pem` (the Secret File below) |
+| `DATABASE_URL` | dashboard | **Yes** | TiDB connection URL (format in 12.7); URL-encode the password |
+| `DATABASE_SSL` | render.yaml | No | `true` (TiDB Cloud Starter requires TLS) |
+| `DATABASE_TIDB` | render.yaml | No | `true`: TiDB session settings on every pooled connection (12.7) |
+| `DATABASE_SSL_CA` | **do not set** | No | TiDB Cloud Starter's certificate chains to a public CA; Node's built-in CAs verify it |
 | `JWT_ACCESS_SECRET` | dashboard | **Yes** | New random value, ≥ 32 characters (section 2 command); not the development one |
 | `JWT_REFRESH_SECRET` | dashboard | **Yes** | Another new random value, ≥ 32 characters, different from the access secret |
 | `CLIENT_URL` | dashboard | No | The Vercel production origin, `https://…`, no trailing slash |
@@ -1264,11 +1276,7 @@ environment settings; never commit, log or share it.
 | `PORT` | **do not set** | No | Render provides it |
 | `COOKIE_SECURE`, `COOKIE_DOMAIN` | **do not set** | No | Secure is on by default in production; the cookie belongs to the Vercel host |
 
-**Render: Secret Files**
-
-| File name | Path at runtime | Content |
-|---|---|---|
-| `aiven-ca.pem` | `/etc/secrets/aiven-ca.pem` | The CA certificate downloaded from the Aiven service's overview page (PEM). Not a private key, but keep it with the other deployment secrets. |
+**Render: Secret Files**: none.
 
 **Vercel: environment variables** (Production environment)
 
@@ -1287,3 +1295,129 @@ environment settings; never commit, log or share it.
 - While asleep, the reservation, refund and reconciliation workers do not
   run; they catch up on the first sweep after waking.
 - Rate-limit counters reset whenever the instance restarts or sleeps.
+
+### 12.7 TiDB Cloud Starter
+
+**Connection URL** (`DATABASE_URL`; copy the host and user from the
+cluster's *Connect* dialog in the TiDB Cloud console):
+
+```
+mysql://<prefix>.root:<password>@<host>:4000/<database>
+```
+
+- The user name includes the cluster's prefix (`<prefix>.root`); the port is
+  `4000`. URL-encode special characters in the password.
+- Use a dedicated database for the shop (and a separate one for tests), not
+  the default `test` database.
+- Query parameters: the app ignores them; prisma commands accept only
+  `sslaccept` (replaced by `sslaccept=strict`) and reject every other `ssl*`
+  parameter. Drop any parameters the console adds.
+- The prisma migration engine and the app connect the same way; Render
+  reaches the public endpoint over TCP 4000. Render's free plan has no static
+  outbound IP: if the cluster's public endpoint is restricted by IP address,
+  allow Render's published outbound ranges for the service's region. Create
+  the cluster in or near the Render service's region.
+
+**TLS (no CA file).** TiDB Cloud Starter requires TLS on its public endpoint,
+and its server certificate chains to a public CA. So:
+
+- `DATABASE_SSL=true`, and `DATABASE_SSL_CA` **unset** (no Render Secret File).
+- The app verifies the certificate and the host name against Node's built-in
+  CAs (`rejectUnauthorized: true`, `config/db.js`); migrations use
+  `sslaccept=strict` with the operating system's trust store.
+- Use the host name exactly as the console shows it (it is the name in the
+  certificate).
+- A verification failure is logged as `Database connection error: <code>`.
+  Fix the host or trust store; never set `DATABASE_SSL=false`.
+
+**Session settings (`DATABASE_TIDB=true`).** TiDB differs from MySQL/InnoDB in
+two ways the services rely on, so `config/db.js` gives the driver pool
+`initSql`, which runs on **every new pooled connection** before the pool hands
+it out:
+
+| Statement | Why |
+|---|---|
+| `SET SESSION transaction_isolation = 'READ-COMMITTED'` | TiDB's REPEATABLE-READ snapshot is fixed when the transaction starts, so reads after a lock wait (e.g. the cart lock in `placeOrder`, the coupon per-customer count) would miss what the previous lock holder committed; that could place two orders from one cart. READ-COMMITTED reads the latest committed data per statement, as the services expect. |
+| `SET SESSION tidb_enable_shared_lock_promotion = ON` | TiDB rejects `SELECT … FOR SHARE` by default; this promotes it to an exclusive lock (`FOR UPDATE`). Used by six queries (stock conflict message, late payments, refunds, coupon refusal reason, category checks). |
+
+- Returning a connection to the pool only rolls back its transaction; the
+  settings stay for the connection's lifetime, and a reconnect runs `initSql`
+  again. Prisma transactions in this code pass no `isolationLevel`, so every
+  transaction uses the session's READ-COMMITTED. Do not add an
+  `isolationLevel` option to a `$transaction` while on TiDB.
+- If TiDB rejects either statement (for example a TiDB version without shared
+  lock promotion), every new connection fails (`Database connection error:
+  ER_INITIAL_SQL_ERROR` in the log, `/api/health` answers 503). There is no
+  silent fallback.
+- **Never enable `tidb_enable_noop_functions`**: it turns `FOR SHARE` into a
+  plain, possibly stale read.
+- Keep `DATABASE_TIDB` unset or `false` for MySQL (local development and the
+  MySQL test database): nothing changes there.
+- The pool also releases connections idle for 300 seconds (driver default
+  1800 s).
+
+**Limitations to keep in mind**
+
+- **Connections:** Starter limits a connection to 30 minutes. Idle
+  connections are released after 300 s; one the server closed anyway is
+  detected by the driver's ping on checkout and replaced. A connection
+  dropped during a request fails that request (it is not retried).
+- **Transactions:** Starter aborts transactions longer than 30 minutes. The
+  app's transactions are short (order and refund transactions time out after
+  20 s, others after Prisma's default 5 s), and Razorpay calls and the hourly
+  reconciliation run outside transactions. Never wrap bulk work (imports,
+  backfills) in one long transaction.
+- **IDs:** `AUTO_INCREMENT` values are unique but not consecutive and can jump
+  by large amounts. Order numbers are random and lists sort by `createdAt`, so
+  only the numbers in URLs such as `/orders/<id>` look different.
+- **CHECK constraints:** `reviews_rating_check` is enforced only if
+  `tidb_enable_check_constraint` is on; the API validates ratings 1–5 anyway.
+- **Locking:** TiDB has no gap locks, and promoted `FOR SHARE` reads take
+  exclusive locks, so those reads queue behind each other.
+- **Section 11 notes written for InnoDB:** the lock analysis of the
+  `20261025000000` backfill does not apply (on a new, empty database it
+  touches no rows); use plain `EXPLAIN` instead of `EXPLAIN FORMAT=TREE`;
+  `@@innodb_version` in the step 1 query may not exist on TiDB (drop it). The
+  `UTC_TIMESTAMP(3)` queries work unchanged.
+- **Backups:** use the backup and restore options of the TiDB Cloud console
+  (check what your plan keeps and for how long) instead of section 8's
+  `mysqldump` advice, and restore into a new cluster or database, never over
+  the production one.
+
+**Read-only verification queries.** Run them in the console's SQL editor (or
+any client over TLS) against the production database. The third block changes
+only that one session's settings; nothing else writes.
+
+1. Before the first migration: server and defaults.
+   ```sql
+   SELECT VERSION(), @@tidb_txn_mode, @@global.transaction_isolation, @@time_zone,
+          @@tidb_enable_foreign_key, @@tidb_enable_check_constraint;
+   ```
+   Expect a TiDB version of v8.3 or later, `tidb_txn_mode` = `pessimistic`
+   (READ-COMMITTED only applies to pessimistic transactions; stop otherwise),
+   and foreign keys on (`1`/`ON`; stop otherwise: the migrations create 25
+   foreign keys the services rely on).
+2. Both TiDB variables exist, and noop functions are off:
+   ```sql
+   SHOW VARIABLES LIKE 'tidb_enable_shared_lock_promotion';  -- one row (OFF globally is expected)
+   SHOW VARIABLES LIKE 'tidb_enable_noop_functions';         -- must be OFF
+   ```
+3. The app's session settings are accepted (session-only):
+   ```sql
+   SET SESSION transaction_isolation = 'READ-COMMITTED';
+   SET SESSION tidb_enable_shared_lock_promotion = ON;
+   SELECT @@session.transaction_isolation, @@session.tidb_enable_shared_lock_promotion;
+   ```
+   Expect `READ-COMMITTED` and `1`/`ON`.
+4. After `db:migrate`: history and schema.
+   ```sql
+   SELECT migration_name, finished_at, rolled_back_at
+   FROM _prisma_migrations ORDER BY started_at;        -- 15 rows, all finished, none rolled back
+   SELECT COUNT(*) FROM information_schema.TABLES
+   WHERE table_schema = DATABASE();                     -- 20 (19 tables + _prisma_migrations)
+   SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
+   WHERE constraint_schema = DATABASE();                -- 25
+   ```
+5. After deploying the API: `GET /api/health` answers 200 with
+   `"database":"ok"`. Every pooled connection runs the session settings before
+   its first query, so a 200 also confirms TiDB accepted them.
