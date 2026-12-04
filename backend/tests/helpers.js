@@ -203,9 +203,14 @@ export function runNode(args, env = {}, timeoutMs = 20000) {
 // would cancel orders and call Razorpay in the background); a test that
 // needs it passes RESERVATION_EXPIRY_WORKER itself. The refund worker is off
 // too (it would settle refunds and send emails in the background).
+// Env for a test server: workers off unless the caller turns one on; PORT is always ours.
+export function serverEnv(env = {}, port) {
+    return { ...process.env, RESERVATION_EXPIRY_WORKER: "false", REFUND_WORKER: "false", ...env, PORT: String(port) };
+}
+
 export async function startServer(env = {}) {
     const port = await freePort();
-    const childEnv = { ...process.env, RESERVATION_EXPIRY_WORKER: "false", REFUND_WORKER: "false", ...env, PORT: String(port) };
+    const childEnv = serverEnv(env, port);
     const child = spawn(process.execPath, ["server.js"], { cwd: BACKEND_DIR, env: childEnv });
 
     // Raw output, unchanged: tests assert on it. Printing always goes through redactSecrets.

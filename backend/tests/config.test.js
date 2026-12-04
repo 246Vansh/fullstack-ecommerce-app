@@ -12,7 +12,7 @@ import { databaseSsl, createConnectionErrorLogger } from "../config/db.js";
 import { migrationDatabaseUrl } from "../prisma.config.js";
 import { validateEnv, parseTrustProxy } from "../config/env.js";
 import { createdCutoffMs } from "../config/reservations.js";
-import { runNode, startServer, redactSecrets } from "./helpers.js";
+import { runNode, startServer, redactSecrets, serverEnv } from "./helpers.js";
 import { testDatabaseGuard } from "./testDatabase.js";
 
 const SECRET_A = "short-SECRET-VALUE-A"; // 20 chars, under the 32 minimum
@@ -488,6 +488,11 @@ test("test servers never run the reservation expiry or refund worker against the
         assert.match(call, /REFUND_WORKER: "false"/, call);
     }
 
-    const helpers = readFileSync(fileURLToPath(new URL("./helpers.js", import.meta.url)), "utf8");
-    assert.match(helpers, /env: \{ \.\.\.process\.env, RESERVATION_EXPIRY_WORKER: "false", REFUND_WORKER: "false", \.\.\.env, PORT/);
+    const defaults = serverEnv({}, 5555);
+    assert.equal(defaults.RESERVATION_EXPIRY_WORKER, "false");
+    assert.equal(defaults.REFUND_WORKER, "false");
+    // A test that needs a worker can still turn it on; PORT always comes from the helper.
+    const custom = serverEnv({ RESERVATION_EXPIRY_WORKER: "true", PORT: "1" }, 5555);
+    assert.equal(custom.RESERVATION_EXPIRY_WORKER, "true");
+    assert.equal(custom.PORT, "5555");
 });
