@@ -1,13 +1,13 @@
 # Render Blueprint for the backend API (Express + Prisma). See DEPLOYMENT.md
-# section 12 for the full Vercel + Render + Aiven procedure.
+# section 12 for the full Vercel + Render + TiDB Cloud Starter procedure.
 #
 # - Migrations are NOT run here: not in the build, not at startup. Run
 #   `pnpm run db:migrate` once per release from a trusted machine before
 #   deploying (DEPLOYMENT.md 12.3). Never migrate dev/reset, db push or db:seed.
 # - Variables with `sync: false` are prompted for in the dashboard when the
 #   Blueprint is created; their values are never stored in this file.
-# - The Aiven CA certificate is a Secret File added in the dashboard
-#   (aiven-ca.pem -> /etc/secrets/aiven-ca.pem); Blueprints cannot define it.
+# - Database: TiDB Cloud Starter. Its certificate chains to a public CA, so
+#   no CA file / Secret File is needed (DATABASE_SSL_CA stays unset).
 services:
   - type: web
     name: ecommerce-api # becomes <name>.onrender.com if available; frontend/vercel.json must point at the real URL
@@ -25,13 +25,15 @@ services:
         value: 22.17.0
       - key: NODE_ENV
         value: production
-      # Database (Aiven MySQL): URL without any ?ssl-mode / ssl* parameter.
+      # Database (TiDB Cloud Starter): mysql://<prefix>.root:<password>@<host>:4000/<database>,
+      # without ssl* parameters other than sslaccept (DEPLOYMENT.md 12.7).
       - key: DATABASE_URL
         sync: false
       - key: DATABASE_SSL
         value: "true"
-      - key: DATABASE_SSL_CA
-        value: /etc/secrets/aiven-ca.pem
+      # READ-COMMITTED + shared-lock promotion on every pooled connection (config/db.js).
+      - key: DATABASE_TIDB
+        value: "true"
       # Auth
       - key: JWT_ACCESS_SECRET
         sync: false

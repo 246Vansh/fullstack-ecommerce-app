@@ -13,6 +13,16 @@ import { adminRefundBadges, adminRefundView, assertFulfilmentAllowed } from "./r
 // under load; these bound it instead of Prisma's 2s/5s defaults.
 const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 };
 
+// Placing an order on TiDB (DATABASE_TIDB=true): concurrent orders for one
+// coupon or product queue on the row locks taken by the coupon claim UPDATE
+// and the stock UPDATE, and every statement the lock holder still has to run
+// is a remote round trip, so the last order in line can need more than 20 s
+// (seen: P2028 at 20.2 s with 8 concurrent orders). Kept below the
+// frontend's 60 s request timeout. Local MySQL keeps TRANSACTION_OPTIONS.
+const CREATE_ORDER_TRANSACTION_OPTIONS = process.env.DATABASE_TIDB === "true"
+    ? { maxWait: 15_000, timeout: 45_000 }
+    : TRANSACTION_OPTIONS;
+
 const ORDER_NUMBER_ATTEMPTS = 3;
 
 // Customer-facing number, e.g. ORD-20261001-7K3QX9MZ. 40 random bits per day
@@ -373,7 +383,7 @@ const isOrderNumberClash = (err) => err instanceof Prisma.PrismaClientKnownReque
 export async function createOrder(userId, { addressId, expectedTotal, expectedCurrency, paymentMethod, couponCode }, hooks) {
     for (let attempt = 1; ; attempt++) {
         try {
-            const order = await prisma.$transaction((tx) => placeOrder(tx, userId, { addressId, expectedTotal, expectedCurrency, paymentMethod, couponCode }, hooks), TRANSACTION_OPTIONS);
+            const order = await prisma.$transaction((tx) => placeOrder(tx, userId, { addressId, expectedTotal, expectedCurrency, paymentMethod, couponCode }, hooks), CREATE_ORDER_TRANSACTION_OPTIONS);
 
             // Committed: the order and its items exist. Never throws.
             await notifyOrderEvent({ ...order, userId }, "ORDER_PLACED");

@@ -12,7 +12,7 @@ import { databaseSsl, createConnectionErrorLogger } from "../config/db.js";
 import { migrationDatabaseUrl } from "../prisma.config.js";
 import { validateEnv, parseTrustProxy } from "../config/env.js";
 import { createdCutoffMs } from "../config/reservations.js";
-import { runNode, startServer } from "./helpers.js";
+import { runNode, startServer, redactSecrets } from "./helpers.js";
 import { testDatabaseGuard } from "./testDatabase.js";
 
 const SECRET_A = "short-SECRET-VALUE-A"; // 20 chars, under the 32 minimum
@@ -316,9 +316,9 @@ test("DATABASE_SSL=true rejects a database certificate that is not trusted", asy
     // The expiry worker stays off: this server uses the development database settings.
     const server = await startServer({ DATABASE_SSL: "true", DATABASE_SSL_CA: TEST_CA, RESERVATION_EXPIRY_WORKER: "false", REFUND_WORKER: "false" });
     try {
-        assert.equal((await fetch(`${server.url}/health`)).status, 503, server.output());
+        assert.equal((await fetch(`${server.url}/health`)).status, 503, redactSecrets(server.output()));
         const output = server.output();
-        assert.equal(output.match(/Database connection error: SELF_SIGNED_CERT_IN_CHAIN\n/g)?.length, 1, output);
+        assert.equal(output.match(/Database connection error: SELF_SIGNED_CERT_IN_CHAIN\n/g)?.length, 1, redactSecrets(output));
         assert.ok(!output.includes(readFileSync(TEST_CA, "utf8").split("\n")[1]), "certificate contents were printed");
         for (const secret of ["fixtures", "test-ca", decodeURIComponent(new URL(process.env.DATABASE_URL).password)]) {
             assert.ok(!output.includes(secret), "CA path or password was printed");

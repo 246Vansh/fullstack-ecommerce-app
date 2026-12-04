@@ -140,6 +140,11 @@ export function validateEnv(env = process.env) {
         errors.push('DATABASE_SSL must be "true" or "false"');
     }
 
+    // TiDB session settings (config/db.js). Unset = "false" (MySQL).
+    if (env.DATABASE_TIDB && !["true", "false"].includes(env.DATABASE_TIDB)) {
+        errors.push('DATABASE_TIDB must be "true" or "false" (unset = false)');
+    }
+
     if (env.DATABASE_SSL_CA) {
         if (env.DATABASE_SSL !== "true") {
             errors.push("DATABASE_SSL_CA is set but DATABASE_SSL is not true, so TLS would be off");
