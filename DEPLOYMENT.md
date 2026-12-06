@@ -1265,11 +1265,12 @@ environment settings; never commit, log or share it.
 | `CLIENT_URL` | dashboard | No | The Vercel production origin, `https://…`, no trailing slash |
 | `TRUST_PROXY` | dashboard | No | Measured per 12.4 |
 | `COOKIE_SAME_SITE` | render.yaml | No | `lax` |
-| `MAIL_PROVIDER` | render.yaml | No | `smtp` |
-| `SMTP_HOST` | dashboard | No | Your SMTP provider's host |
-| `SMTP_USER` | dashboard | No | SMTP user name (set together with `SMTP_PASS`) |
-| `SMTP_PASS` | dashboard | **Yes** | SMTP password / API key |
-| `MAIL_FROM` | dashboard | No | Sender on a domain verified with the SMTP provider, e.g. `Shop <no-reply@your-domain>` |
+| `MAIL_PROVIDER` | render.yaml | No | `resend` (Resend's HTTPS API; the free plan blocks outbound SMTP ports 25, 465 and 587, so `smtp` times out) |
+| `RESEND_API_KEY` | dashboard | **Yes** | Resend API key (`re_…`), required with `MAIL_PROVIDER=resend` |
+| `SMTP_HOST` | dashboard, `smtp` only | No | Your SMTP provider's host |
+| `SMTP_USER` | dashboard, `smtp` only | No | SMTP user name (set together with `SMTP_PASS`) |
+| `SMTP_PASS` | dashboard, `smtp` only | **Yes** | SMTP password / API key |
+| `MAIL_FROM` | dashboard | No | Sender on a domain verified with Resend (or the SMTP provider), e.g. `Shop <no-reply@your-domain>` |
 | `RESERVATION_EXPIRY_WORKER` | render.yaml | No | `false` until the section 11 test-mode checks pass, then `true` |
 | `SMTP_PORT`, `SMTP_SECURE` | dashboard, optional | No | Only if the provider needs other than 587 / STARTTLS |
 | `APP_NAME` | dashboard, optional | No | Shop name in emails (default "E-Commerce") |

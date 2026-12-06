@@ -193,6 +193,36 @@ test("RAZORPAY_WEBHOOK_SECRET: required in production with online payment; optio
     assert.deepEqual(validateEnv({ ...production, NODE_ENV: "development", ...RAZORPAY }), []);
 });
 
+const RESEND = { MAIL_PROVIDER: "resend", RESEND_API_KEY: "re_TestKey_0123456789abcdef", MAIL_FROM: "Shop <no-reply@shop.example.com>" };
+const mailErrors = (env) => validateEnv(env).filter((error) => /RESEND_API_KEY|MAIL_FROM|MAIL_PROVIDER/.test(error));
+
+test("MAIL_PROVIDER=resend: needs RESEND_API_KEY and a MAIL_FROM sender, in production too", () => {
+    for (const NODE_ENV of ["production", "development"]) {
+        const base = { ...PRODUCTION, TRUST_PROXY: "false", NODE_ENV, ...RESEND };
+        assert.deepEqual(validateEnv(base), [], NODE_ENV);
+        assert.deepEqual(validateEnv({ ...base, MAIL_FROM: "no-reply@shop.example.com" }), [], "bare address");
+
+        for (const RESEND_API_KEY of [undefined, "", "   "]) {
+            assert.deepEqual(mailErrors({ ...base, RESEND_API_KEY }), ["RESEND_API_KEY is required when MAIL_PROVIDER=resend"]);
+        }
+        for (const RESEND_API_KEY of [`${RESEND.RESEND_API_KEY} `, `${RESEND.RESEND_API_KEY}\n`, "re_a b"]) {
+            assert.deepEqual(mailErrors({ ...base, RESEND_API_KEY }), ["RESEND_API_KEY must not contain spaces or line breaks"]);
+        }
+        for (const MAIL_FROM of [undefined, "", "Shop", "Shop <no-reply>"]) {
+            assert.deepEqual(mailErrors({ ...base, MAIL_FROM }),
+                ['MAIL_FROM is required when MAIL_PROVIDER=resend, e.g. "My Shop <no-reply@shop.example.com>"'], `MAIL_FROM=${MAIL_FROM}`);
+        }
+    }
+    // The key is never echoed.
+    for (const error of validateEnv({ ...PRODUCTION, ...RESEND, RESEND_API_KEY: "re_secret value" })) {
+        assert.ok(!error.includes("re_secret"));
+    }
+    // SMTP settings are not needed (or checked) for resend, and smtp still needs its own.
+    assert.deepEqual(mailErrors({ ...PRODUCTION, TRUST_PROXY: "false", ...RESEND, SMTP_USER: "only-user" }), []);
+    assert.deepEqual(validateEnv({ ...PRODUCTION, TRUST_PROXY: "false", MAIL_PROVIDER: "smtp", MAIL_FROM: RESEND.MAIL_FROM }),
+        ["SMTP_HOST is required when MAIL_PROVIDER=smtp"]);
+});
+
 test("RESERVATION_CREATED_CUTOFF: a duration with a unit from 1m to 24h; unset means 2h", () => {
     const base = { ...PRODUCTION, TRUST_PROXY: "false" };
     for (const RESERVATION_CREATED_CUTOFF of [undefined, "", "  ", "1m", "90m", "2h", "2 hours", "24h", "1d"]) {

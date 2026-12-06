@@ -1,6 +1,10 @@
 import nodemailer from "nodemailer";
+import { Resend } from "resend";
 
 // Outgoing email. MAIL_PROVIDER picks the transport (config/env.js validates it):
+//   resend    real delivery through Resend's HTTPS API (port 443), using
+//             RESEND_API_KEY and MAIL_FROM. For hosts that block outbound SMTP
+//             ports, e.g. Render's free plan (25, 465 and 587).
 //   smtp      real delivery through any SMTP server (Resend, Brevo, SES, Gmail
 //             app password, ...), using SMTP_HOST/PORT/USER/PASS and MAIL_FROM.
 //   console   default outside production. Prints each message, links included,
@@ -30,7 +34,44 @@ function smtp(env = process.env) {
     return smtpTransport;
 }
 
+// One HTTPS request per message; a hung request still fails (and the caller
+// answers 503) instead of holding the response open.
+const RESEND_TIMEOUT_MS = 15_000;
+
+let resendClient;
+
+function resend(env = process.env) {
+    resendClient ??= new Resend(env.RESEND_API_KEY);
+    return resendClient;
+}
+
+// Test seam: replaces the Resend client (null restores the real one), so tests
+// never call the API.
+export function setResendClient(client) {
+    resendClient = client ?? undefined;
+}
+
 const PROVIDERS = {
+    // messageId is not sent: Resend's API documents no custom Message-ID, and
+    // its idempotency key would silently drop a deliberate resend (e.g. an
+    // admin resending a refund email) for 24 hours. Resent mail just gets a
+    // new Message-ID.
+    resend: async ({ to, subject, text, html }) => {
+        const { data, error } = await resend().emails.send(
+            { from: process.env.MAIL_FROM, to, subject, text, html },
+            { signal: AbortSignal.timeout(RESEND_TIMEOUT_MS) },
+        );
+        // The SDK reports API and network failures in `error` instead of
+        // throwing. Its name (e.g. validation_error), status and message go to
+        // the log via sendMail, with any address in the message masked; never
+        // the API key or the message body.
+        if (error || !data?.id) {
+            const message = String(error?.message || "Resend did not accept the message").replace(/[^\s<>"'`(),;:]+@[^\s<>"'`(),;:]+/g, maskAddress);
+            throw Object.assign(new Error(message), {
+                code: error?.name, responseCode: error?.statusCode ?? undefined,
+            });
+        }
+    },
     smtp: async ({ to, subject, text, html, messageId }) => {
         const info = await smtp().sendMail({ from: process.env.MAIL_FROM, to, subject, text, html, ...(messageId && { messageId }) });
         // The server can accept the connection but refuse the recipient.

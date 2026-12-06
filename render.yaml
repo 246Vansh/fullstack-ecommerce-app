@@ -47,9 +47,13 @@ services:
       # Same-site via the Vercel /api rewrite.
       - key: COOKIE_SAME_SITE
         value: lax
-      # Email (production default would be "disabled")
+      # Email (production default would be "disabled"). Resend's HTTPS API:
+      # the free plan blocks outbound SMTP ports 25, 465 and 587, so smtp
+      # times out here. SMTP_* are unused with resend (kept to switch back).
       - key: MAIL_PROVIDER
-        value: smtp
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
       - key: SMTP_HOST
         sync: false
       - key: SMTP_USER

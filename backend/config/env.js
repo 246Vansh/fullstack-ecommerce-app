@@ -220,9 +220,23 @@ export function validateEnv(env = process.env) {
         if (Boolean(env.SMTP_USER) !== Boolean(env.SMTP_PASS)) {
             errors.push("SMTP_USER and SMTP_PASS must be set together");
         }
+    }
+
+    if (env.MAIL_PROVIDER === "resend") {
+        // A Resend API key is one token (re_...); whitespace means a bad paste.
+        // Never printed.
+        const resendKey = String(env.RESEND_API_KEY ?? "");
+        if (!resendKey.trim()) {
+            errors.push("RESEND_API_KEY is required when MAIL_PROVIDER=resend");
+        } else if (/\s/.test(resendKey)) {
+            errors.push("RESEND_API_KEY must not contain spaces or line breaks");
+        }
+    }
+
+    if (env.MAIL_PROVIDER === "smtp" || env.MAIL_PROVIDER === "resend") {
         // The provider rejects mail from an unverified sender, so check its shape here.
         if (!/^(?:[^<>]*<\s*)?[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+\s*>?$/.test(String(env.MAIL_FROM ?? "").trim())) {
-            errors.push('MAIL_FROM is required when MAIL_PROVIDER=smtp, e.g. "My Shop <no-reply@shop.example.com>"');
+            errors.push(`MAIL_FROM is required when MAIL_PROVIDER=${env.MAIL_PROVIDER}, e.g. "My Shop <no-reply@shop.example.com>"`);
         }
     }
 
