@@ -40,6 +40,11 @@ test("every build mode gets the production rules", () => {
     }
 });
 
+test("builds and the dev server accept the same-origin /api base path", () => {
+    assert.ok(run({ command: "build", mode: "production" }, "/api").plugins);
+    assert.ok(run({ command: "serve", mode: "development" }, "/api").plugins);
+});
+
 test("the dev server still accepts a local http API URL", () => {
     assert.ok(run({ command: "serve", mode: "development" }, LOCAL).plugins);
     assert.ok(run({ command: "serve", mode: "development" }, "http://192.168.1.20:5000/api").plugins);

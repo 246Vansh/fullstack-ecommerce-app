@@ -22,8 +22,16 @@ test("missing or blank values fail in every mode", () => {
     }
 });
 
+test("the same-origin /api base path is accepted in every mode", () => {
+    for (const url of ["/api", "/api/"]) {
+        for (const mode of [production, development]) {
+            assert.deepEqual(apiUrlErrors(url, mode), [], url);
+        }
+    }
+});
+
 test("relative, non-http and malformed URLs fail", () => {
-    for (const url of ["/api", "api.shop.example.com/api", "ftp://shop.example.com/api", "not a url"]) {
+    for (const url of ["api", "./api", "/api/v1", "/apis", "//shop.example.com/api", " /api", "api.shop.example.com/api", "ftp://shop.example.com/api", "not a url"]) {
         assert.match(apiUrlErrors(url, development).join(), /absolute http\(s\) URL/, url);
     }
 });

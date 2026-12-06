@@ -3,7 +3,12 @@
 // or build instead of producing an app whose every request fails. No
 // import.meta.env here: this module also runs in Node.
 //
-// Always: an absolute http(s) URL ending in the /api base path, without
+// Either exactly "/api" (or "/api/"): requests go to the page's own origin,
+// where the host forwards /api (the Vercel rewrite in vercel.json, the Vite
+// proxy in development). Recommended in production: the browser then sees one
+// site, so the SameSite refresh cookie stays first-party.
+//
+// Or an absolute http(s) URL ending in the /api base path, without
 // credentials, query or fragment, e.g. https://api.shop.example.com/api.
 // Unless `development` is true (only the dev server, `vite`; never a build,
 // whatever its --mode): https only, and never a local address.
@@ -12,10 +17,17 @@ const LOCAL_HOSTS = /^(localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\])$|\.local
 
 const EXAMPLE = "e.g. https://api.shop.example.com/api";
 
+// The only relative value accepted: the same-origin /api base path.
+const SAME_ORIGIN = /^\/api\/?$/;
+
 // Returns a list of problems; empty when the value is usable.
 export function apiUrlErrors(value, { development }) {
     if (!value || !String(value).trim()) {
         return [`VITE_API_URL is required (${EXAMPLE})`];
+    }
+
+    if (SAME_ORIGIN.test(value)) {
+        return [];
     }
 
     let url;

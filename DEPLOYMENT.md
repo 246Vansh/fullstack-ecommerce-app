@@ -65,7 +65,7 @@ frontend.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `VITE_API_URL` | Yes, **at build time** | Full API base URL including `/api`, e.g. `https://api.shop.example.com/api`. It is compiled into the JavaScript bundle; changing it requires a rebuild. `vite build` fails unless it is an `https://` URL ending in `/api` that is not localhost (`frontend/src/config/apiUrl.js`; a local http URL is allowed only for the dev server, never in a build, whatever `--mode`). Public: never put secrets in any `VITE_` variable. |
+| `VITE_API_URL` | Yes, **at build time** | API base URL. **Recommended in production: `/api`**, the frontend's own origin, with the host forwarding `/api` to the backend (the Vercel rewrite in section 12; the refresh cookie then stays first-party). Otherwise a full URL including `/api`, e.g. `https://api.shop.example.com/api`. It is compiled into the JavaScript bundle; changing it requires a rebuild. `vite build` fails unless it is exactly `/api` (or `/api/`) or an `https://` URL ending in `/api` that is not localhost (`frontend/src/config/apiUrl.js`; a local http URL is allowed only for the dev server, never in a build, whatever `--mode`). Public: never put secrets in any `VITE_` variable. |
 
 Do not deploy a `dist/` built on a development machine: it contains
 `http://localhost:5000/api`. Check a build with
@@ -1125,14 +1125,18 @@ The browser talks only to the Vercel domain. `frontend/vercel.json` proxies
 
 - the `refreshToken` cookie is first-party (`COOKIE_SAME_SITE=lax`,
   `COOKIE_DOMAIN` unset);
-- `CLIENT_URL` and the host in `VITE_API_URL` are the **same** Vercel origin.
+- `VITE_API_URL` is `/api`, so the browser calls the Vercel origin and the
+  rewrite forwards to Render; `CLIENT_URL` is that same Vercel origin. An
+  absolute Render URL here sends requests straight to `onrender.com`, a
+  different site: the `SameSite=Lax` refresh cookie is then not sent and
+  every page reload ends the session (`POST /api/auth/refresh` answers 401).
 
 Replace `REPLACE-WITH-RENDER-SERVICE` in `frontend/vercel.json` with the real
 Render service host before deploying the frontend. The `/api/:path*` rule must
 stay before the `/(.*)` fallback.
 
 Vercel **preview** deployments have other origins and cannot sign in (CORS
-allows only `CLIENT_URL`, and `VITE_API_URL` is compiled in). Test on the
+allows only `CLIENT_URL`, and the backend's Origin check refuses other origins). Test on the
 production domain.
 
 ### 12.2 Host settings
@@ -1282,7 +1286,7 @@ environment settings; never commit, log or share it.
 
 | Variable | Secret | Value |
 |---|---|---|
-| `VITE_API_URL` | No (public; compiled into the bundle, so never put a secret in any `VITE_` variable) | `https://<vercel-production-domain>/api`, the same origin as `CLIENT_URL` plus `/api` |
+| `VITE_API_URL` | No (public; compiled into the bundle, so never put a secret in any `VITE_` variable) | `/api` (relative: the page's own origin, which the `vercel.json` rewrite forwards to Render). Never the Render URL. Changing it requires a redeploy |
 
 ### 12.6 Free-plan behaviour
 
