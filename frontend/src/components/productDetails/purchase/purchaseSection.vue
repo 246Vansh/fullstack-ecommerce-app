@@ -123,6 +123,7 @@ import PrimaryButton from "@/components/ui/primaryButton.vue";
 import { useCartStore } from "@/stores/cartStore";
 import { parseApiError } from "@/services/apiClient";
 import { formatPrice } from "@/utils/money";
+import { isLowStock } from "@/utils/stockStatus";
 
 const props = defineProps({
     product: {
@@ -134,9 +135,6 @@ const props = defineProps({
 const emit = defineEmits(["variant-change"]);
 
 const cart = useCartStore();
-
-// At or below this many, the stock line warns "Only N left".
-const LOW_STOCK = 5;
 
 // ==================================================
 // State
@@ -172,7 +170,8 @@ const selectedVariant = computed(() => variants.value.find((variant) =>
     && (variant.size ?? null) === (selectedSize.value?.name ?? null)
 ) ?? null);
 
-const lowStock = computed(() => (selectedVariant.value?.stock ?? 0) <= LOW_STOCK);
+// 1-3 left warns "Only N left" (shared rule: utils/stockStatus.js).
+const lowStock = computed(() => isLowStock(selectedVariant.value?.stock ?? 0));
 
 // Options with no in-stock variant alongside the other current choice. They
 // stay selectable (the message explains); they are only marked.

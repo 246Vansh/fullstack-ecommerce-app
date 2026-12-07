@@ -29,6 +29,7 @@
 import { computed } from "vue";
 
 import { discountPercent, formatPrice } from "@/utils/money";
+import { STOCK_STATUSES } from "@/utils/stockStatus";
 
 const props = defineProps({
     product: {
@@ -84,7 +85,7 @@ const details = computed(() => [
 
     {
         label: "Availability",
-        value: inStock.value ? "In Stock" : "Out of Stock",
+        value: inStock.value ? STOCK_STATUSES.inStock.label : STOCK_STATUSES.soldOut.label,
         class: inStock.value ? "text-brand" : "text-red-700",
     },
 

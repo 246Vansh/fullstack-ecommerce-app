@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 
 import prisma from "../config/db.js";
 import { ApiError } from "../utils/ApiError.js";
+import { logError } from "../utils/safeErrorLog.js";
 import { escapeLike } from "./productService.js";
 import { roundMoney, toMoney, unitPriceOf, originalPriceOf } from "./pricingService.js";
 
@@ -560,6 +561,83 @@ export async function deactivateVariant(variantId) {
     await prisma.productVariant.update({ where: { id: variantId }, data: { isActive: false }, select: { id: true } });
 
     return loadProduct(variant.productId);
+}
+
+// ------------------------------------------------------------ bulk stock
+
+// Products per bulk request. Each variant is a separate updateVariant call
+// (its own short transaction), so the client sends large selections in
+// several smaller requests to keep each one well inside proxy timeouts.
+export const MAX_BULK_STOCK_ITEMS = 100;
+
+// Sets every ACTIVE variant of each listed ACTIVE product to that product's
+// `stock`, through updateVariant: the same lock order, validation and
+// exact-stock write as editing one variant by hand. No new inventory path.
+// One variant per transaction, so a failure (a concurrent edit, a lock
+// timeout) never undoes the others; the result reports exactly what was
+// written. Inactive products and variants are skipped, never reactivated.
+export async function bulkSetProductStock(items) {
+    const products = await prisma.product.findMany({
+        where: { id: { in: items.map((item) => item.productId) } },
+        select: {
+            id: true, name: true, isActive: true,
+            variants: { where: { isActive: true }, select: { id: true }, orderBy: { id: "asc" } },
+        },
+    });
+    const byId = new Map(products.map((product) => [product.id, product]));
+    const results = [];
+
+    for (const { productId, stock } of items) {
+        const product = byId.get(productId);
+        const base = { productId, name: product?.name ?? null, stock, variantCount: product?.variants.length ?? 0, updatedVariants: 0 };
+
+        if (!product) {
+            results.push({ ...base, status: "failed", message: "Product not found" });
+            continue;
+        }
+
+        if (!product.isActive) {
+            results.push({ ...base, status: "skipped", message: "Product is inactive" });
+            continue;
+        }
+
+        if (!product.variants.length) {
+            results.push({ ...base, status: "skipped", message: "Product has no active variants" });
+            continue;
+        }
+
+        let message = null;
+
+        for (const variant of product.variants) {
+            try {
+                await updateVariant(variant.id, { stock });
+                base.updatedVariants += 1;
+            } catch (err) {
+                // ApiErrors (404, 409) have a safe message; anything else is
+                // logged without its message and reported generically.
+                if (!(err instanceof ApiError)) logError(`Bulk stock: variant ${variant.id}`, err);
+                message = err instanceof ApiError ? err.message : "Could not update this variant";
+            }
+        }
+
+        const status = base.updatedVariants === base.variantCount ? "updated" : base.updatedVariants ? "partial" : "failed";
+
+        results.push({ ...base, status, message });
+    }
+
+    const count = (status) => results.filter((result) => result.status === status).length;
+
+    return {
+        summary: {
+            requested: items.length,
+            updated: count("updated"),
+            partial: count("partial"),
+            skipped: count("skipped"),
+            failed: count("failed"),
+            updatedVariants: results.reduce((sum, result) => sum + result.updatedVariants, 0),
+        },
+        results,
+    };
 }
 
 // ------------------------------------------------------------ categories

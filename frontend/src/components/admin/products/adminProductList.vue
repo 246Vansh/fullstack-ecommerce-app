@@ -107,6 +107,7 @@ import PrimaryButton from "@/components/ui/primaryButton.vue";
 import { formatPrice } from "@/utils/money";
 import { formatDate } from "@/composables/useOrderSuccess";
 import { sizedImage } from "@/utils/images";
+import { stockStatus, STOCK_STATUSES } from "@/utils/stockStatus";
 
 defineProps({
     products: { type: Array, required: true },
@@ -132,13 +133,19 @@ const Thumbnail = ({ product }) => (product.image
         [h(PhotoIcon, { class: "h-6 w-6", "aria-hidden": "true" })]));
 Thumbnail.props = ["product"];
 
-// Zero stock is spelled out, not only coloured.
-const StockCell = ({ product }) => h("div", { class: "flex flex-col gap-0.5" }, [
-    product.totalStock === 0
-        ? h(AdminBadge, { tone: "danger" }, () => "Out of stock")
-        : h("span", { class: "font-semibold text-slate-900" }, product.totalStock.toLocaleString("en-US")),
-    h("span", { class: "text-xs text-slate-500" }, variantSummary(product)),
-]);
+// Sold Out (0) and Low Stock (1-3) are spelled out, not only coloured
+// (shared rule: utils/stockStatus.js).
+const StockCell = ({ product }) => {
+    const status = stockStatus(product.totalStock);
+
+    return h("div", { class: "flex flex-col gap-0.5" }, [
+        status === STOCK_STATUSES.soldOut
+            ? h(AdminBadge, { tone: status.tone }, () => status.label)
+            : h("span", { class: "font-semibold text-slate-900" }, product.totalStock.toLocaleString("en-US")),
+        status === STOCK_STATUSES.low && h(AdminBadge, { tone: status.tone }, () => status.label),
+        h("span", { class: "text-xs text-slate-500" }, variantSummary(product)),
+    ].filter(Boolean));
+};
 StockCell.props = ["product"];
 
 const StatusBadges = ({ product }) => h("div", { class: "flex flex-wrap gap-1.5" }, [

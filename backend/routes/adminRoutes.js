@@ -3,7 +3,7 @@ import { body, param, query, matchedData } from "express-validator";
 
 import {
     listProducts, getProduct, createProduct, updateProduct, deactivateProduct, replaceImages,
-    createVariant, updateVariant, deactivateVariant,
+    createVariant, updateVariant, deactivateVariant, bulkUpdateStock,
     listCategories, createCategory, updateCategory,
 } from "../controllers/adminCatalogController.js";
 import { listOrders, getOrder, updateOrderStatus, acknowledgeOrderRefund, resendOrderRefundEmail } from "../controllers/adminOrderController.js";
@@ -13,7 +13,7 @@ import {
 import { listUsers, blockUser, unblockUser, changeUserRole } from "../controllers/adminUserController.js";
 import { ADMIN_COUPON_PAGINATION, COUPON_CODE } from "../services/couponService.js";
 import { ADMIN_USER_PAGINATION, MAX_SEARCH_WORDS, USER_ROLES, USER_STATUSES } from "../services/adminUserService.js";
-import { ADMIN_PAGINATION, MAX_STOCK } from "../services/adminCatalogService.js";
+import { ADMIN_PAGINATION, MAX_BULK_STOCK_ITEMS, MAX_STOCK } from "../services/adminCatalogService.js";
 import { ADMIN_ORDER_PAGINATION, FULFILMENT_STEPS, ORDER_STATUSES } from "../services/orderService.js";
 import { CURRENCIES } from "../services/pricingService.js";
 import { authenticate, authorize, requireCurrentAdmin } from "../middleware/auth.js";
@@ -192,6 +192,17 @@ const updateVariantRules = [
         .custom((value, { req }) => req.body.stock === undefined).withMessage("Send either stock or stockAdjustment, not both"),
 ];
 
+// Bulk stock: one exact quantity per product, applied to its active variants.
+// Duplicates are refused so a product cannot get two different quantities.
+const bulkStockRules = [
+    body("items").exists().withMessage("items is required").bail()
+        .isArray({ min: 1, max: MAX_BULK_STOCK_ITEMS }).withMessage(`items must be a list of 1 to ${MAX_BULK_STOCK_ITEMS} products`).bail()
+        .custom((items) => new Set(items.map((item) => String(item?.productId))).size === items.length)
+        .withMessage("Each product may appear only once"),
+    id("items.*.productId", { required: true }),
+    integer("items.*.stock", { required: true, min: 0, max: MAX_STOCK, message: `stock must be a whole number from 0 to ${MAX_STOCK}` }),
+];
+
 const orderListRules = [
     ...paginationRules(ADMIN_ORDER_PAGINATION),
     singleQuery("status").optional().isIn(ORDER_STATUSES).withMessage(`status must be one of: ${ORDER_STATUSES.join(", ")}`),
@@ -293,6 +304,7 @@ const userRoleRules = [
 
 router.get("/products", listRules, validate, listProducts);
 router.post("/products", createProductRules, validate, createProduct);
+router.post("/products/bulk-stock", bulkStockRules, validate, bulkUpdateStock);
 router.get("/products/:id", idParam, validate, getProduct);
 router.patch("/products/:id", idParam, productFields({ required: false }), currencyFixed, validate, requireChanges, updateProduct);
 // Soft delete (isActive = false); products are never removed from order history.

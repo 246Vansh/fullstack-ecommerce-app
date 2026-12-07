@@ -41,6 +41,12 @@ export async function updateVariant(req, res) {
     res.json({ success: true, data: await catalog.updateVariant(params(req).id, body(req)) });
 }
 
+// { items: [{ productId, stock }] } -> { summary, results }; 200 even when
+// some products failed: the per-product results say which and why.
+export async function bulkUpdateStock(req, res) {
+    res.json({ success: true, data: await catalog.bulkSetProductStock(body(req).items) });
+}
+
 export async function deactivateVariant(req, res) {
     res.json({ success: true, data: await catalog.deactivateVariant(params(req).id) });
 }

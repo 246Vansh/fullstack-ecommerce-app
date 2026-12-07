@@ -3,6 +3,10 @@
 
         <AdminPageHeader title="Products" description="Every product in the catalog, including inactive ones hidden from the store.">
             <template #actions>
+                <PrimaryButton v-if="!forbidden" tag="button" variant="outline" class="w-full sm:w-auto" @click="bulkOpen = true">
+                    <ArchiveBoxIcon class="-ml-1 h-5 w-5" aria-hidden="true" />
+                    Bulk update stock
+                </PrimaryButton>
                 <PrimaryButton :to="{ name: 'admin-product-new' }" class="w-full sm:w-auto">
                     <PlusIcon class="-ml-1 h-5 w-5" aria-hidden="true" />
                     Add product
@@ -62,18 +66,21 @@
 
         </template>
 
+        <BulkStockDialog :open="bulkOpen" @close="bulkOpen = false" @applied="retry" />
+
     </div>
 </template>
 
 <script setup>
-import { computed } from "vue";
-import { PlusIcon } from "@heroicons/vue/20/solid";
+import { computed, ref } from "vue";
+import { ArchiveBoxIcon, PlusIcon } from "@heroicons/vue/20/solid";
 import { CubeIcon } from "@heroicons/vue/24/outline";
 
 import AdminPageHeader from "@/components/admin/ui/adminPageHeader.vue";
 import AdminStatePanel from "@/components/admin/ui/adminStatePanel.vue";
 import AdminProductFilters from "@/components/admin/products/adminProductFilters.vue";
 import AdminProductList from "@/components/admin/products/adminProductList.vue";
+import BulkStockDialog from "@/components/admin/products/bulkStockDialog.vue";
 import Pagination from "@/components/products/pagination.vue";
 import LoadingSpinner from "@/components/auth/ui/loadingSpinner.vue";
 import PrimaryButton from "@/components/ui/primaryButton.vue";
@@ -95,6 +102,9 @@ const {
     clearFilters,
     retry,
 } = useAdminProducts();
+
+// Bulk Update Stock dialog; after a run the list reloads to show new totals.
+const bulkOpen = ref(false);
 
 // "Showing 21–40 of 57 products"
 const rangeText = computed(() => {

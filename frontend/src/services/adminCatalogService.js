@@ -61,6 +61,27 @@ export const adminCatalogService = {
         return data.data;
     },
 
+    // Every active product, list-row shape (activeVariantCount, totalStock),
+    // fetched page by page at the server's 100-per-page cap.
+    async listAllActiveProducts() {
+        const products = [];
+
+        for (let page = 1; ; page += 1) {
+            const result = await this.listProducts({ page, limit: 100, isActive: true });
+
+            products.push(...result.products);
+            if (page >= result.pagination.totalPages) return products;
+        }
+    },
+
+    // { items: [{ productId, stock }] (1-100) } -> { summary, results }.
+    // Sets every active variant of each product to its stock, exactly.
+    async bulkUpdateStock(payload) {
+        const { data } = await apiClient.post("/admin/products/bulk-stock", payload);
+
+        return data.data;
+    },
+
     // Soft delete; PATCH { isActive: true } restores it.
     async deactivateVariant(variantId) {
         const { data } = await apiClient.delete(`/admin/variants/${variantId}`);

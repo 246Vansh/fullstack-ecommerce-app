@@ -394,6 +394,45 @@ dbTest("stock: absolute and relative updates never go negative, and concurrent d
     assert.equal(await stockOf(), 0);
 });
 
+dbTest("bulk stock: sets active variants only, skips inactive products, reports per product", async () => {
+    const a = await createProduct("bulk-a");
+    const b = await createProduct("bulk-b");
+    const inactive = await createProduct("bulk-off");
+    const [keptVariant, offVariant] = a.variants;
+
+    assert.equal((await call("DELETE", `/admin/variants/${offVariant.id}`, admin)).status, 200);
+    assert.equal((await call("DELETE", `/admin/products/${inactive.id}`, admin)).status, 200);
+
+    const res = await call("POST", "/admin/products/bulk-stock", admin, {
+        items: [{ productId: a.id, stock: 7 }, { productId: b.id, stock: 0 }, { productId: inactive.id, stock: 9 }, { productId: 2147483000, stock: 1 }],
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.data.summary, { requested: 4, updated: 2, partial: 0, skipped: 1, failed: 1, updatedVariants: 3 });
+    assert.deepEqual(res.body.data.results.map((r) => [r.productId, r.status]),
+        [[a.id, "updated"], [b.id, "updated"], [inactive.id, "skipped"], [2147483000, "failed"]]);
+
+    const stockOf = async (id) => (await prisma.productVariant.findUnique({ where: { id } })).stock;
+    assert.equal(await stockOf(keptVariant.id), 7);
+    assert.equal(await stockOf(offVariant.id), 0, "an inactive variant is not changed");
+    assert.deepEqual(await Promise.all(b.variants.map((v) => stockOf(v.id))), [0, 0]);
+    assert.deepEqual(await Promise.all(inactive.variants.map((v) => stockOf(v.id))), [5, 0], "an inactive product is not changed");
+
+    // Nothing is written when the request itself is invalid.
+    for (const bad of [
+        {}, { items: [] }, { items: [{ productId: a.id, stock: -1 }] }, { items: [{ productId: a.id, stock: 2.5 }] },
+        { items: [{ productId: a.id, stock: 1_000_001 }] }, { items: [{ productId: a.id }] },
+        { items: [{ productId: a.id, stock: 1 }, { productId: a.id, stock: 2 }] },
+        { items: Array.from({ length: 101 }, (_, i) => ({ productId: i + 1, stock: 1 })) },
+    ]) {
+        assert.equal((await call("POST", "/admin/products/bulk-stock", admin, bad)).status, 422, JSON.stringify(bad).slice(0, 80));
+    }
+    assert.equal(await stockOf(keptVariant.id), 7);
+
+    assert.equal((await call("POST", "/admin/products/bulk-stock", customer, { items: [{ productId: a.id, stock: 1 }] })).status, 403);
+    assert.equal((await call("POST", "/admin/products/bulk-stock", demoted, { items: [{ productId: a.id, stock: 1 }] })).status, 403);
+    assert.equal(await stockOf(keptVariant.id), 7);
+});
+
 // ------------------------------------------------------------ categories
 
 dbTest("categories: create, nest one level, and refuse unsafe changes", async () => {
