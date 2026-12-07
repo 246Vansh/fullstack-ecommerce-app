@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/authStore";
 import { authService } from "@/services/authService";
 import { parseApiError } from "@/services/apiClient";
+import { forgetUrlToken, urlToken } from "@/router/urlTokens";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // bcrypt uses at most 72 bytes; the server enforces the same rule.
@@ -127,11 +128,12 @@ export function useAuth() {
     // Reset Password
     // ==================================================
 
-    // token comes from the emailed link (?token=...); the page removes it
-    // from the address bar and keeps it here only.
+    // token comes from the emailed link (?token=...). It was taken out of the
+    // address bar at startup, before any request (router/urlTokens.js), and is
+    // kept in memory only; the query is read only if it is somehow still there.
     const resetPassword = reactive({
 
-        token: typeof route.query.token === "string" ? route.query.token : "",
+        token: urlToken("/reset-password") || (typeof route.query.token === "string" ? route.query.token : ""),
 
         password: "",
 
@@ -318,6 +320,7 @@ export function useAuth() {
             // The server signed out every session, this tab's included.
             await authStore.logout().catch(() => {});
 
+            forgetUrlToken("/reset-password");
             resetPassword.token = "";
             resetPassword.password = "";
             resetPassword.confirmPassword = "";

@@ -78,6 +78,7 @@ import { ROUTES } from "@/config";
 import { authPages } from "@/constants/auth/authPageContent";
 import { authService } from "@/services/authService";
 import { accountService } from "@/services/accountService";
+import { forgetUrlToken, urlToken } from "@/router/urlTokens";
 import { parseApiError } from "@/services/apiClient";
 import { useAuthStore } from "@/stores/authStore";
 
@@ -120,8 +121,9 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 
-// Read once, then removed from the address bar and history.
-const token = typeof route.query.token === "string" ? route.query.token : "";
+// Taken out of the address bar at startup, before any request
+// (router/urlTokens.js); the query is read only if it is somehow still there.
+const token = urlToken("/verify-email") || (typeof route.query.token === "string" ? route.query.token : "");
 
 const state = ref(token ? "verifying" : "pending");
 const resending = ref(false);
@@ -139,6 +141,8 @@ onMounted(async () => {
     if (!token) return;
 
     router.replace({ query: {} });
+    // Single use: a later visit to this page must not retry the same token.
+    forgetUrlToken("/verify-email");
 
     try {
         await authService.verifyEmail({ token });
