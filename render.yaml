@@ -42,9 +42,18 @@ services:
       - key: CLIENT_URL
         sync: false
       # Measured after the first deploy, never guessed (DEPLOYMENT.md 12.4).
+      # With ORIGIN_PROXY_SECRET set, proxied requests take their rate-limit IP
+      # from the proxy instead; TRUST_PROXY then matters only for /api/health
+      # and /api/webhooks, which are exempt from the secret.
       - key: TRUST_PROXY
         sync: false
-      # Same-site via the Vercel /api rewrite.
+      # Same value as ORIGIN_PROXY_SECRET in the Vercel project (server-side
+      # env, never VITE_*). Requests to this service without it are refused,
+      # except /api/health and /api/webhooks (middleware/originSecret.js).
+      - key: ORIGIN_PROXY_SECRET
+        sync: false
+      # Same-site: the browser calls /api on the Vercel origin and the Vercel
+      # API proxy function (frontend/api/backend.js) forwards it here.
       - key: COOKIE_SAME_SITE
         value: lax
       # Email (production default would be "disabled"). Resend's HTTPS API:

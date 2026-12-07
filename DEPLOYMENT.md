@@ -48,6 +48,7 @@ a list of problems, naming variables only, never values.
 | `JWT_REFRESH_EXPIRES_IN` | No (default `7d`) | Refresh-token lifetime. Same format rule. |
 | `CLIENT_URL` | Yes | The frontend's exact origin for CORS, e.g. `https://shop.example.com`: `https://`, **no trailing slash, no path** (a trailing slash would make browsers reject every API response, so startup rejects anything but an exact origin). |
 | `TRUST_PROXY` | Yes | Which proxies may set `X-Forwarded-For` (see section 5). `true` is rejected. |
+| `ORIGIN_PROXY_SECRET` | Yes | Shared secret the frontend's API proxy sends (section 12.1); same value on both hosts. At least 32 characters of `A-Z a-z 0-9 . _ ~ -` (the command below qualifies). Requests without it are refused (403), except `/api/health` and `/api/webhooks/*`. Unset outside production turns the check off. |
 | `COOKIE_SECURE` | No (defaults to `true` in production) | Leave unset or `true`. `false` is rejected in production. |
 | `COOKIE_SAME_SITE` | No (default `lax`) | `lax` when frontend and API share a site; `none` when they do not (see section 7). |
 | `COOKIE_DOMAIN` | No | Usually unset (cookie belongs to the API host). |
@@ -65,7 +66,7 @@ frontend.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `VITE_API_URL` | Yes, **at build time** | API base URL. **Recommended in production: `/api`**, the frontend's own origin, with the host forwarding `/api` to the backend (the Vercel rewrite in section 12; the refresh cookie then stays first-party). Otherwise a full URL including `/api`, e.g. `https://api.shop.example.com/api`. It is compiled into the JavaScript bundle; changing it requires a rebuild. `vite build` fails unless it is exactly `/api` (or `/api/`) or an `https://` URL ending in `/api` that is not localhost (`frontend/src/config/apiUrl.js`; a local http URL is allowed only for the dev server, never in a build, whatever `--mode`). Public: never put secrets in any `VITE_` variable. |
+| `VITE_API_URL` | Yes, **at build time** | API base URL. **Recommended in production: `/api`**, the frontend's own origin, with the host forwarding `/api` to the backend (the Vercel API proxy in section 12.1; the refresh cookie then stays first-party). Otherwise a full URL including `/api`, e.g. `https://api.shop.example.com/api`. It is compiled into the JavaScript bundle; changing it requires a rebuild. `vite build` fails unless it is exactly `/api` (or `/api/`) or an `https://` URL ending in `/api` that is not localhost (`frontend/src/config/apiUrl.js`; a local http URL is allowed only for the dev server, never in a build, whatever `--mode`). Public: never put secrets in any `VITE_` variable. |
 
 Do not deploy a `dist/` built on a development machine: it contains
 `http://localhost:5000/api`. Check a build with
@@ -1117,23 +1118,117 @@ migrations). Everything in sections 1–11 still applies, except where 12.7
 lists a TiDB difference; this section only adds what is specific to these
 hosts.
 
-### 12.1 Layout: one site through a Vercel rewrite
+### 12.1 Layout: one site through the Vercel API proxy
 
-The browser talks only to the Vercel domain. `frontend/vercel.json` proxies
-`/api/*` to Render, then falls back to `index.html` for every other path
-(section 6). Because the API is reached on the frontend's own origin:
+The browser talks only to the Vercel domain. `frontend/vercel.json` rewrites
+`/api/*` to a Vercel Function, `frontend/api/backend.js`, which forwards the
+request to Render; every other path falls back to `index.html` (section 6).
+Because the API is reached on the frontend's own origin:
 
 - the `refreshToken` cookie is first-party (`COOKIE_SAME_SITE=lax`,
   `COOKIE_DOMAIN` unset);
 - `VITE_API_URL` is `/api`, so the browser calls the Vercel origin and the
-  rewrite forwards to Render; `CLIENT_URL` is that same Vercel origin. An
-  absolute Render URL here sends requests straight to `onrender.com`, a
+  proxy function forwards to Render; `CLIENT_URL` is that same Vercel origin.
+  An absolute Render URL here sends requests straight to `onrender.com`, a
   different site: the `SameSite=Lax` refresh cookie is then not sent and
   every page reload ends the session (`POST /api/auth/refresh` answers 401).
+  With `ORIGIN_PROXY_SECRET` set, such direct requests are also refused (403).
 
-Replace `REPLACE-WITH-RENDER-SERVICE` in `frontend/vercel.json` with the real
-Render service host before deploying the frontend. The `/api/:path*` rule must
-stay before the `/(.*)` fallback.
+**What the proxy function does** (`frontend/api/backend.js`, server-side only):
+
+- Accepts only plain API paths (`/api/` followed by segments of letters,
+  digits, `_` and `-`); anything else (`..`, `%`, `\`, `//`, …) is answered
+  404 without contacting Render, so a request can never leave `/api/`.
+- Forwards to `BACKEND_ORIGIN` (optional, `https://` only; default: the
+  Render service URL in the function). A malformed value answers 500.
+- Drops hop-by-hop headers, `Referer`, Vercel's own forwarding headers and any
+  client-sent copy of the two proxy headers, then adds:
+  - `X-Origin-Secret`: the value of `ORIGIN_PROXY_SECRET`;
+  - `X-Proxy-Client-IP`: the visitor's IP as Vercel reports it (`x-real-ip`,
+    set by Vercel, not by the client).
+- Returns Render's response unchanged, `Set-Cookie` included; on a Render
+  failure it answers 502 (504 after 55 seconds, enough for a free-plan cold
+  start; `maxDuration` is 60 in `vercel.json`), logging only the error name,
+  never the URL, headers or secret.
+
+**What Render does with it** (`backend/middleware/originSecret.js`): with
+`ORIGIN_PROXY_SECRET` set (required in production), every request without
+the matching `X-Origin-Secret` gets **403**, so nobody can call the public
+`onrender.com` URL directly and choose their own `X-Forwarded-For` to get
+around the per-IP rate limits. When the secret matches, `X-Proxy-Client-IP`
+(if it is a valid IP) becomes the client IP for rate limits and the access
+log, and both headers are removed from the request before any route sees
+them. Two paths are exempt because they never come through Vercel:
+`/api/health` (Render's health check and uptime monitors) and
+`/api/webhooks/*` (Razorpay, verified by its own signature).
+
+**The shared secret.** Set `ORIGIN_PROXY_SECRET` to **exactly the same value**
+in the Render service and in the Vercel project (Production and Preview environments, as a
+plain server-side variable, **never** with a `VITE_` prefix, which would
+compile it into the public bundle). It must be at least 32 characters, using
+only `A-Z a-z 0-9 . _ ~ -` (checked at Render startup). Generate one on your
+own machine and paste it into both dashboards; do not commit, log or share it:
+
+```sh
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+(64 characters of `A-Z a-z 0-9 _ -`.) If the values differ, every proxied API
+call answers 403 while `/api/health` still answers 200. If the Vercel value is
+missing, the function forwards without it (and logs a warning once), with the
+same 403s.
+
+**First Phase 1 rollout order** (frontend first; the Phase 1 backend refuses
+to start in production without the secret). Use **exactly the same**
+`ORIGIN_PROXY_SECRET` value on both services; any difference makes every
+proxied API call answer 403 once step 3 is done.
+
+1. **Vercel:** set `ORIGIN_PROXY_SECRET` for the **Production and Preview**
+   environments, then **redeploy** the frontend (Vercel environment changes
+   apply only to new deployments).
+2. **Render:** set the exact same `ORIGIN_PROXY_SECRET`. The currently
+   deployed (pre-Phase 1) backend does not enforce it yet, so it keeps
+   accepting requests; saving only restarts it.
+3. **Render:** manually deploy the Phase 1 backend. It now starts with the
+   required secret and enforces the origin check. Then run the
+   post-deployment checks below.
+
+**Temporary rate-limit risk between steps 1 and 3.** The new proxy function
+removes `x-forwarded-*` headers before forwarding. Until the Phase 1 backend
+is deployed, the old backend (which does not read `X-Proxy-Client-IP`) may
+see Vercel's outgoing IP as the client IP of **every** visitor. Visitors then
+share rate-limit buckets, so normal traffic can exhaust a limit meant for one
+client and real users can receive **429** responses (sign-in and other auth
+limits are the smallest). This transition is not free of impact: **keep the
+gap between the frontend deployment (step 1) and the backend deployment
+(step 3) to a few minutes**, have the Render deploy ready before starting,
+and do it at a quiet time.
+
+To **rotate** the secret later (Phase 1 backend already running), set the new
+value in Vercel and redeploy, then set it on Render; proxied calls answer 403
+between the two steps, so do it at a quiet time.
+
+The `/api/:path*` rewrite in `vercel.json` must stay before the `/(.*)`
+fallback.
+
+**Post-deployment checks** (after every deploy that touches either side;
+read-only requests):
+
+```sh
+# Through Vercel: expect 200
+curl -s -o /dev/null -w "%{http_code}\n" https://<vercel-domain>/api/health
+# Through Vercel, a proxied (non-exempt) route: expect 200
+curl -s -o /dev/null -w "%{http_code}\n" "https://<vercel-domain>/api/products?limit=1"
+# Direct to Render, bypassing Vercel: expect 403
+curl -s -o /dev/null -w "%{http_code}\n" "https://<service>.onrender.com/api/products?limit=1"
+# Direct to Render, health check (exempt): expect 200
+curl -s -o /dev/null -w "%{http_code}\n" https://<service>.onrender.com/api/health
+```
+
+Never pass the secret on a command line to test it. A 403 through Vercel
+means the two `ORIGIN_PROXY_SECRET` values differ (or the frontend was not
+redeployed after setting it); a 200 on the direct non-exempt request means
+the Render variable is not set.
 
 Vercel **preview** deployments have other origins and cannot sign in (CORS
 allows only `CLIENT_URL`, and the backend's Origin check refuses other origins). Test on the
@@ -1212,23 +1307,30 @@ Remove-Item Env:DATABASE_URL, Env:NODE_ENV, Env:DATABASE_SSL; Remove-Variable se
   against production (see the top of this file).
 - Release order: backup → `migrate status` → `db:migrate` → manual deploy on
   Render → deploy Vercel.
+- **Exception: the initial Phase 1 rollout** (the Vercel API proxy and
+  `ORIGIN_PROXY_SECRET`) does **not** follow this order. It must be deployed
+  frontend first, following the three-step sequence in 12.1 ("First Phase 1
+  rollout order"). Later releases return to the order above.
 
 ### 12.4 Measuring `TRUST_PROXY` (do not guess it)
 
-`TRUST_PROXY` is required in production and sets the client IP used by the
-access log and every rate limit. Requests through the rewrite pass Vercel's
-proxy and Render's load balancer; the hop count must be measured.
+`TRUST_PROXY` is required in production. With `ORIGIN_PROXY_SECRET` set
+(12.1), proxied requests take their client IP from the proxy's
+`X-Proxy-Client-IP` header instead, so `TRUST_PROXY` now decides the client
+IP only for the two exempt paths that reach Render directly: `/api/health`
+and `/api/webhooks/*` (Razorpay). Those requests pass only Render's load
+balancer; the hop count must still be measured, not guessed.
 
 Before announcing the site:
 
 1. Find your machine's public IP address.
 2. In Render, set `TRUST_PROXY=1` (saving restarts the service).
-3. From that machine, send a read-only request through Vercel with a fake
-   forwarded address (`203.0.113.7` is a reserved documentation address):
+3. From that machine, send a read-only request **directly to Render** with a
+   fake forwarded address (`203.0.113.7` is a reserved documentation address):
    ```sh
-   curl -s -o /dev/null -w "%{http_code}\n" -H "X-Forwarded-For: 203.0.113.7" https://<vercel-domain>/api/health
+   curl -s -o /dev/null -w "%{http_code}\n" -H "X-Forwarded-For: 203.0.113.7" https://<service>.onrender.com/api/health
    ```
-4. In the Render logs, read the first field of that request's `combined` log
+4. In the Render logs, read the first field of that request's access-log
    line (`req.ip`):
    - **your public IP**: this value is right; stop;
    - **`203.0.113.7`**: the value is too high (clients could pick their IP);
@@ -1237,12 +1339,18 @@ Before announcing the site:
 
    The correct value is the smallest one that shows your real IP, and the fake
    address must never appear.
-5. Repeat step 3 against `https://<service>.onrender.com/api/health` (direct,
-   bypassing Vercel) with the final value and record the result. If the
-   direct request logs `203.0.113.7`, anyone calling Render directly can
-   choose their rate-limit IP; this is a known limitation of this layout (see
-   the risks in the deployment review), not a reason to lower the value
-   below what step 4 found.
+5. Check the proxied path: send a read-only, non-exempt request **through
+   Vercel** with the same fake address:
+   ```sh
+   curl -s -o /dev/null -w "%{http_code}\n" -H "X-Forwarded-For: 203.0.113.7" "https://<vercel-domain>/api/products?limit=1"
+   ```
+   It must answer 200, and its log line must show **your public IP** (the
+   proxy's `X-Proxy-Client-IP`), never `203.0.113.7` and never a Vercel
+   address. A Vercel address means the proxy did not send a valid client IP
+   or the secret did not match (then the request would have answered 403).
+6. The direct non-exempt request from the 12.1 post-deployment checks must
+   answer 403: callers that bypass Vercel no longer reach the rate-limited
+   routes at all, whatever `X-Forwarded-For` they send.
 
 ### 12.5 Environment variable checklist
 
@@ -1264,6 +1372,7 @@ environment settings; never commit, log or share it.
 | `JWT_REFRESH_SECRET` | dashboard | **Yes** | Another new random value, ≥ 32 characters, different from the access secret |
 | `CLIENT_URL` | dashboard | No | The Vercel production origin, `https://…`, no trailing slash |
 | `TRUST_PROXY` | dashboard | No | Measured per 12.4 |
+| `ORIGIN_PROXY_SECRET` | dashboard | **Yes** | Required in production. **Exactly the same value** as in the Vercel project; ≥ 32 characters of `A-Z a-z 0-9 . _ ~ -` (generate per 12.1). Without the matching header, Render answers 403 to everything except `/api/health` and `/api/webhooks/*` |
 | `COOKIE_SAME_SITE` | render.yaml | No | `lax` |
 | `MAIL_PROVIDER` | render.yaml | No | `resend` (Resend's HTTPS API; the free plan blocks outbound SMTP ports 25, 465 and 587, so `smtp` times out) |
 | `RESEND_API_KEY` | dashboard | **Yes** | Resend API key (`re_…`), required with `MAIL_PROVIDER=resend` |
@@ -1287,7 +1396,9 @@ environment settings; never commit, log or share it.
 
 | Variable | Secret | Value |
 |---|---|---|
-| `VITE_API_URL` | No (public; compiled into the bundle, so never put a secret in any `VITE_` variable) | `/api` (relative: the page's own origin, which the `vercel.json` rewrite forwards to Render). Never the Render URL. Changing it requires a redeploy |
+| `VITE_API_URL` | No (public; compiled into the bundle, so never put a secret in any `VITE_` variable) | `/api` (relative: the page's own origin, which the `vercel.json` rewrite sends to the proxy function, `frontend/api/backend.js`, and on to Render). Never the Render URL. Changing it requires a redeploy |
+| `ORIGIN_PROXY_SECRET` | **Yes** (server-side only: read by the proxy function at request time; **never** prefix it with `VITE_`) | **Exactly the same value** as on Render (12.1), set for Production and Preview. Without it, or with a different value, every proxied API call answers 403. Changing it requires a redeploy |
+| `BACKEND_ORIGIN` | No (server-side only) | Optional. The Render service origin, `https://<service>.onrender.com`, no path; only `https://` is accepted (anything else makes the proxy answer 500). Unset: the default origin in `frontend/api/backend.js`. Changing it requires a redeploy |
 
 ### 12.6 Free-plan behaviour
 

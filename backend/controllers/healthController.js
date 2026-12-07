@@ -1,4 +1,5 @@
 import prisma from "../config/db.js";
+import { logError } from "../utils/safeErrorLog.js";
 
 // A stalled pool should fail the check quickly rather than hang the probe.
 const DB_PING_TIMEOUT_MS = 3000;
@@ -20,7 +21,7 @@ export async function getHealth(req, res) {
     try {
         await pingDatabase();
     } catch (err) {
-        console.error("Health check failed:", err);
+        logError("Health check failed", err);
 
         return res.status(503).json({
             success: false,

@@ -161,6 +161,17 @@ export function validateEnv(env = process.env) {
         }
     }
 
+    // Shared secret the frontend's Vercel proxy sends (middleware/originSecret.js).
+    // Required in production (below); optional elsewhere, where unset turns the
+    // check off. Any value given, blank included, must be long and safe to send
+    // as a header value: a malformed one would enable the check with a secret
+    // the proxy cannot match.
+    const originProxySecret = String(env.ORIGIN_PROXY_SECRET ?? "");
+
+    if (originProxySecret !== "" && (originProxySecret.length < MIN_SECRET_LENGTH || !/^[A-Za-z0-9._~-]+$/.test(originProxySecret))) {
+        errors.push(`ORIGIN_PROXY_SECRET must be at least ${MIN_SECRET_LENGTH} characters of A-Z a-z 0-9 . _ ~ -`);
+    }
+
     // Online payment is optional: both Razorpay keys, or neither (then only
     // cash on delivery is offered). The secret is never sent to the browser.
     const razorpayKeyId = String(env.RAZORPAY_KEY_ID ?? "").trim();
@@ -260,6 +271,11 @@ export function validateEnv(env = process.env) {
         // noticed when someone refreshes it (or the expiry worker asks).
         if (razorpayKeyId && razorpaySecret && !webhookSecret) {
             errors.push("RAZORPAY_WEBHOOK_SECRET is required in production when online payment is enabled");
+        }
+        // Fail closed: without it, anyone could call this server directly
+        // (bypassing the frontend proxy) and choose their rate-limit IP.
+        if (originProxySecret === "") {
+            errors.push("ORIGIN_PROXY_SECRET is required in production: the shared secret the frontend proxy sends (same value in the Vercel project)");
         }
         // Plaintext to the database must be a deliberate choice, not a default.
         if (!env.DATABASE_SSL) {

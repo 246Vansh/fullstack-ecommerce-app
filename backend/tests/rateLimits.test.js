@@ -35,7 +35,9 @@ const badLogin = (url, headers) => post(`${url}/auth/login`, { email: `nobody-ph
 // limiter, which no test here exhausts) before the test uses it.
 async function serve(env = {}) {
     const server = await startServer({ ...env, ...testServerEnv(guard) });
-    const probe = await (await fetch(`${server.url}/categories`)).json().catch(() => null);
+    // A server with ORIGIN_PROXY_SECRET (production) answers only proxied requests.
+    const headers = env.ORIGIN_PROXY_SECRET ? { "X-Origin-Secret": env.ORIGIN_PROXY_SECRET } : {};
+    const probe = await (await fetch(`${server.url}/categories`, { headers })).json().catch(() => null);
     if (!JSON.stringify(probe).includes(`"${CATEGORY_SLUG}"`)) {
         await server.stop();
         throw new Error("server is not on the test database");
@@ -124,17 +126,22 @@ dbTest("2. with TRUST_PROXY=1 the client IP comes from X-Forwarded-For", async (
 // Online payment is off (no Razorpay keys), whatever the developer's .env has:
 // with keys, production would also require RAZORPAY_WEBHOOK_SECRET. Mail is
 // disabled: never real SMTP from .env, and console is refused in production.
+// Production requires ORIGIN_PROXY_SECRET, so these requests carry it as the
+// frontend proxy would (without X-Proxy-Client-IP, so X-Forwarded-For and
+// TRUST_PROXY still decide the client IP).
+const ORIGIN_PROXY_SECRET = "rate-limit-test-origin-secret-0123456789";
 const PRODUCTION = {
     NODE_ENV: "production", CLIENT_URL: "https://shop.example.com", COOKIE_SECURE: "true", DATABASE_SSL: "false",
-    RAZORPAY_KEY_ID: "", RAZORPAY_KEY_SECRET: "", MAIL_PROVIDER: "disabled",
+    RAZORPAY_KEY_ID: "", RAZORPAY_KEY_SECRET: "", MAIL_PROVIDER: "disabled", ORIGIN_PROXY_SECRET,
 };
+const PROXIED = { "X-Origin-Secret": ORIGIN_PROXY_SECRET };
 
 dbTest("production with TRUST_PROXY=false (direct deployment) starts, and spoofed X-Forwarded-For is ignored", async () => {
     const server = await serve({ ...PRODUCTION, TRUST_PROXY: "false" });
     try {
         assert.equal((await fetch(`${server.url}/health`)).status, 200);
-        for (let i = 0; i < 20; i++) await badLogin(server.url, { "X-Forwarded-For": `203.0.113.${i}` });
-        assert.equal((await badLogin(server.url, { "X-Forwarded-For": "198.51.100.7" })).status, 429);
+        for (let i = 0; i < 20; i++) await badLogin(server.url, { ...PROXIED, "X-Forwarded-For": `203.0.113.${i}` });
+        assert.equal((await badLogin(server.url, { ...PROXIED, "X-Forwarded-For": "198.51.100.7" })).status, 429);
     } finally {
         await server.stop();
     }
@@ -144,9 +151,9 @@ dbTest("production with a trusted proxy CIDR takes the client IP from X-Forwarde
     // The test connects from 127.0.0.1, which plays the trusted proxy here.
     const server = await serve({ ...PRODUCTION, TRUST_PROXY: "127.0.0.0/8" });
     try {
-        for (let i = 0; i < 20; i++) await badLogin(server.url, { "X-Forwarded-For": "203.0.113.1" });
-        assert.equal((await badLogin(server.url, { "X-Forwarded-For": "203.0.113.1" })).status, 429);
-        assert.equal((await badLogin(server.url, { "X-Forwarded-For": "203.0.113.2" })).status, 401, "different client, own budget");
+        for (let i = 0; i < 20; i++) await badLogin(server.url, { ...PROXIED, "X-Forwarded-For": "203.0.113.1" });
+        assert.equal((await badLogin(server.url, { ...PROXIED, "X-Forwarded-For": "203.0.113.1" })).status, 429);
+        assert.equal((await badLogin(server.url, { ...PROXIED, "X-Forwarded-For": "203.0.113.2" })).status, 401, "different client, own budget");
     } finally {
         await server.stop();
     }

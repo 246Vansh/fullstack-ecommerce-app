@@ -37,6 +37,7 @@ const CASES = [
     ["production without TRUST_PROXY", { NODE_ENV: "production", CLIENT_URL: "https://shop.example.com", COOKIE_SECURE: "true", TRUST_PROXY: "" }, /TRUST_PROXY is required in production/],
     ["malformed TRUST_PROXY list", { TRUST_PROXY: "yes" }, /TRUST_PROXY must be/],
     ["production without DATABASE_SSL", { NODE_ENV: "production", CLIENT_URL: "https://shop.example.com", COOKIE_SECURE: "true", TRUST_PROXY: "false", DATABASE_SSL: "" }, /DATABASE_SSL is required in production/],
+    ["production without ORIGIN_PROXY_SECRET", { NODE_ENV: "production", CLIENT_URL: "https://shop.example.com", COOKIE_SECURE: "true", TRUST_PROXY: "false", DATABASE_SSL: "false", ORIGIN_PROXY_SECRET: "" }, /ORIGIN_PROXY_SECRET is required in production/],
     ["DATABASE_SSL_CA that is not a certificate", { DATABASE_SSL: "true", DATABASE_SSL_CA: "package.json" }, /DATABASE_SSL_CA must be the path to a readable PEM certificate file/],
     ["CLIENT_URL with a trailing slash", { CLIENT_URL: "http://localhost:5173/" }, /CLIENT_URL must be the frontend origin only/],
     ["malformed JWT_ACCESS_EXPIRES_IN", { JWT_ACCESS_EXPIRES_IN: "15x" }, /JWT_ACCESS_EXPIRES_IN must be a duration/],
@@ -76,7 +77,39 @@ const PRODUCTION = {
     JWT_REFRESH_SECRET: "b".repeat(32),
     CLIENT_URL: "https://shop.example.com",
     DATABASE_SSL: "false",
+    ORIGIN_PROXY_SECRET: "p".repeat(40),
 };
+
+const ORIGIN_SECRET_REQUIRED = "ORIGIN_PROXY_SECRET is required in production: the shared secret the frontend proxy sends (same value in the Vercel project)";
+const ORIGIN_SECRET_FORMAT = "ORIGIN_PROXY_SECRET must be at least 32 characters of A-Z a-z 0-9 . _ ~ -";
+const originSecretErrors = (env) => validateEnv(env).filter((error) => error.startsWith("ORIGIN_PROXY_SECRET"));
+
+test("ORIGIN_PROXY_SECRET: required in production when missing or empty (fail closed)", () => {
+    for (const ORIGIN_PROXY_SECRET of [undefined, ""]) {
+        assert.deepEqual(originSecretErrors({ ...PRODUCTION, TRUST_PROXY: "false", ORIGIN_PROXY_SECRET }), [ORIGIN_SECRET_REQUIRED],
+            `ORIGIN_PROXY_SECRET=${JSON.stringify(ORIGIN_PROXY_SECRET)}`);
+    }
+});
+
+test("ORIGIN_PROXY_SECRET: blank, short or unsafe values are rejected in every environment", () => {
+    for (const NODE_ENV of ["production", "development", "test"]) {
+        for (const ORIGIN_PROXY_SECRET of ["   ", "p".repeat(31), `${"p".repeat(40)} `, `${"p".repeat(40)}\n`, `${"p".repeat(40)}"`, `${"p".repeat(40)},x`]) {
+            assert.deepEqual(originSecretErrors({ ...PRODUCTION, TRUST_PROXY: "false", NODE_ENV, ORIGIN_PROXY_SECRET }), [ORIGIN_SECRET_FORMAT],
+                `${NODE_ENV} ORIGIN_PROXY_SECRET=${JSON.stringify(ORIGIN_PROXY_SECRET.slice(-3))}`);
+        }
+    }
+});
+
+test("ORIGIN_PROXY_SECRET: a valid value is accepted; still optional outside production", () => {
+    for (const ORIGIN_PROXY_SECRET of ["p".repeat(32), "Ab0._~-".repeat(6), "f".repeat(64)]) {
+        assert.deepEqual(validateEnv({ ...PRODUCTION, TRUST_PROXY: "false", ORIGIN_PROXY_SECRET }), []);
+    }
+    for (const NODE_ENV of ["development", "test"]) {
+        for (const ORIGIN_PROXY_SECRET of [undefined, ""]) {
+            assert.deepEqual(originSecretErrors({ ...PRODUCTION, NODE_ENV, ORIGIN_PROXY_SECRET }), [], `${NODE_ENV} unset`);
+        }
+    }
+});
 
 const trustProxyErrors = (env) => validateEnv(env).filter((error) => error.includes("TRUST_PROXY"));
 

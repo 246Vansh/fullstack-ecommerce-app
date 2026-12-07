@@ -10,6 +10,7 @@ import prisma from "./config/db.js";
 import apiRouter from "./routes/index.js";
 import { notFound, errorHandler } from "./middleware/errorHandler.js";
 import { generalLimiter } from "./middleware/rateLimits.js";
+import { requireOriginSecret } from "./middleware/originSecret.js";
 import { startReservationExpiryWorker } from "./services/reservationService.js";
 import { startRefundWorker } from "./services/refundService.js";
 
@@ -25,7 +26,18 @@ app.use(cors({
     origin: process.env.CLIENT_URL,
     credentials: true,
 }));
-app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
+// "combined" without the Referer and remote-user fields: a Referer can carry a
+// page URL with an emailed-link token. API URLs themselves carry no tokens
+// (they are sent in request bodies).
+const PRODUCTION_LOG_FORMAT = ':remote-addr [:date[clf]] ":method :url HTTP/:http-version" :status :res[content-length] - :response-time ms ":user-agent"';
+app.use(morgan(process.env.NODE_ENV === "production" ? PRODUCTION_LOG_FORMAT : "dev"));
+
+// Refuses requests that did not come through the frontend's proxy when
+// ORIGIN_PROXY_SECRET is set (middleware/originSecret.js); config/env.js
+// stops production from starting without it. Before the body parsers and rate
+// limiters, which then see the proxy's client IP.
+const originSecret = requireOriginSecret();
+if (originSecret) app.use(originSecret);
 // Webhook signatures cover the exact request bytes, so these bodies stay raw
 // Buffers (express.json below then leaves them alone).
 app.use("/api/webhooks", express.raw({ type: () => true, limit: "1mb" }));
