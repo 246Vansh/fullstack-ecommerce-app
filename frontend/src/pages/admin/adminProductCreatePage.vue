@@ -22,7 +22,8 @@
                         @click="loadCategories">Try again</button>
                 </div>
                 <ProductDetailsFields class="mt-5" :form="form" :errors="save.errors" prefix="new-product"
-                    :category-options="categoryOptions" :categories-error="categoriesError" show-active currency-editable />
+                    :category-options="categoryOptions" :categories-error="categoriesError" show-active currency-editable
+                    @update-field="(key, value) => (form[key] = value)" />
             </section>
 
             <section aria-labelledby="new-variants-heading" :class="CARD">
@@ -42,7 +43,8 @@
                         </div>
                         <VariantFields :form="variant" :errors="save.errors" :prefix="`new-${variant.key}`" with-stock
                             :error-key="(name) => `variants[${index}].${name}`" :currency="form.currency"
-                            :inherited-price="form.price" :inherited-original="form.originalPrice" />
+                            :inherited-price="form.price" :inherited-original="form.originalPrice"
+                            @update-field="(key, value) => (variant[key] = value)" />
                     </li>
                 </ol>
 
@@ -59,7 +61,8 @@
             <section aria-labelledby="new-images-heading" :class="CARD">
                 <AdminSectionHeading heading-id="new-images-heading" step="3" title="Images"
                     text="Full https:// image addresses; the first is the main image. Uploading files is not supported." />
-                <GalleryEditor class="mt-5" :images="images" :errors="save.errors" prefix="new-image" />
+                <GalleryEditor class="mt-5" :images="images" :errors="save.errors" prefix="new-image"
+                    @update-images="(next) => images.splice(0, images.length, ...next)" />
             </section>
 
             <div class="flex flex-col-reverse gap-3 border-t border-slate-200 pt-6 sm:flex-row sm:items-center sm:justify-end">

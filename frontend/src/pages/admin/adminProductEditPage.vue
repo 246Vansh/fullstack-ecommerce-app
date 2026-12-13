@@ -47,7 +47,8 @@
                 <AdminFormStatus class="mt-4" :alert="detailsSave.alert.value" :success="detailsSave.success.value" />
                 <ProductDetailsFields class="mt-5" :form="details" :errors="detailsSave.errors" prefix="edit-product"
                     :category-options="categoryOptions" :categories-error="categoriesError" slug-required
-                    :current-category-id="String(product.category.id)" />
+                    :current-category-id="String(product.category.id)"
+                    @update-field="(key, value) => (details[key] = value)" />
                 <div :class="FOOTER">
                     <p v-if="detailsDirty" class="mr-auto text-sm font-medium text-amber-800">Unsaved changes</p>
                     <PrimaryButton tag="button" variant="outline" :disabled="!detailsDirty || detailsSave.saving.value"
@@ -73,7 +74,8 @@
                     text="Reorder, replace or remove image addresses, then save. Saving replaces the whole gallery; the first image is the main one." />
                 <AdminFormStatus class="mt-4" :alert="gallerySave.alert.value" :success="gallerySave.success.value" />
                 <GalleryEditor class="mt-5" :images="gallery" :errors="gallerySave.errors" prefix="edit-image"
-                    :disabled="gallerySave.saving.value" />
+                    :disabled="gallerySave.saving.value"
+                    @update-images="(next) => gallery.splice(0, gallery.length, ...next)" />
                 <div :class="FOOTER">
                     <p v-if="galleryDirty" class="mr-auto text-sm font-medium text-amber-800">Unsaved changes</p>
                     <PrimaryButton tag="button" variant="outline" :disabled="!galleryDirty || gallerySave.saving.value"

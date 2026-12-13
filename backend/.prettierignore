@@ -1,0 +1,10 @@
+node_modules/
+uploads/
+logs/
+pnpm-lock.yaml
+prisma/migrations/
+# Local, git-ignored assistant tooling (root .gitignore is not read from here).
+.agents/
+.claude/
+.windsurf/
+skills-lock.json

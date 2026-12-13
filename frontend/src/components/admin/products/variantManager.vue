@@ -20,7 +20,8 @@
                 <AdminFormStatus :alert="save.alert.value" />
                 <VariantFields :form="newVariant" :errors="save.errors" prefix="new-variant" with-stock
                     :currency="productPrices.currency"
-                    :inherited-price="productPrices.price" :inherited-original="productPrices.originalPrice" />
+                    :inherited-price="productPrices.price" :inherited-original="productPrices.originalPrice"
+                    @update-field="(key, value) => (newVariant[key] = value)" />
                 <div class="flex flex-wrap gap-2">
                     <PrimaryButton tag="button" type="submit" size="sm" :loading="save.saving.value">
                         {{ save.saving.value ? "Adding…" : "Add variant" }}

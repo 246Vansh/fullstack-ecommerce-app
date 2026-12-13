@@ -59,7 +59,8 @@
             <AdminFormStatus :alert="save.alert.value" :success="save.success.value" />
             <VariantFields :form="editForm" :errors="save.errors" :prefix="`${prefix}-edit`"
                 :currency="productPrices.currency"
-                :inherited-price="productPrices.price" :inherited-original="productPrices.originalPrice" />
+                :inherited-price="productPrices.price" :inherited-original="productPrices.originalPrice"
+                @update-field="(key, value) => (editForm[key] = value)" />
             <div class="flex flex-wrap gap-2">
                 <button type="submit" :disabled="save.saving.value" :class="primaryClass">
                     {{ save.saving.value ? "Saving…" : "Save variant" }}

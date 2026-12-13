@@ -47,7 +47,8 @@
                         :clear-filters-to="activeFilterCount > 0 ? clearFiltersTo : null" @retry="retry" />
 
                     <Pagination v-if="!error && products.length && pagination.totalPages > 1" class="mt-12"
-                        :total-pages="pagination.totalPages" v-model="pagination.currentPage" />
+                        :total-pages="pagination.totalPages" :model-value="pagination.currentPage"
+                        @update:model-value="emit('change-page', $event)" />
 
                 </div>
 
@@ -156,7 +157,7 @@ const props = defineProps({
 
 });
 
-const emit = defineEmits(["retry"]);
+const emit = defineEmits(["retry", "change-page"]);
 
 const selectedSort = defineModel("selectedSort");
 

@@ -155,6 +155,7 @@ async function cleanUpRun() {
         const outcome = stage === "commit" ? "commit failed, outcome unknown" : `rolled back at "${stage}", nothing was deleted`;
         const reason = `${err?.name ?? "Error"}: ${redact(err?.message ?? err)}`;
         note(`cleanup ${outcome}: ${reason}`);
+        // eslint-disable-next-line preserve-caught-error -- the raw error may hold database credentials; only the redacted reason is rethrown.
         throw new Error(`cleanup ${outcome} (run ${RUN}): ${reason}`);
     }
 

@@ -5,8 +5,9 @@ export function notFound(req, res, next) {
     next(new ApiError(404, `Route not found: ${req.method} ${req.originalUrl}`));
 }
 
-// Express 5 forwards rejected async handlers here automatically.
-export function errorHandler(err, req, res, next) {
+// Express 5 forwards rejected async handlers here automatically. Express
+// recognises an error handler by its four parameters, so _next must stay.
+export function errorHandler(err, req, res, _next) {
     const statusCode = err.statusCode || err.status || 500;
     const isServerError = statusCode >= 500;
 

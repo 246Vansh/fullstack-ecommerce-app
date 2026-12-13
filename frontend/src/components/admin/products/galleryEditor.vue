@@ -1,6 +1,7 @@
 <template>
-    <!-- Edits `images` (a reactive array owned by the page) in place. Order is
-         display order; the first image is the product's main image. -->
+    <!-- Edits `images` (a reactive array owned by the page): list changes are sent
+         as "update-images" with the new array. Order is display order; the first
+         image is the product's main image. -->
     <div>
         <p class="sr-only" aria-live="polite">{{ announcement }}</p>
 
@@ -84,7 +85,8 @@ const props = defineProps({
     disabled: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["change"]);
+// "update-images": the new list (same image objects), applied by the parent.
+const emit = defineEmits(["change", "update-images"]);
 
 const listEl = ref(null);
 const announcement = ref("");
@@ -99,9 +101,11 @@ const previewable = (url) => !httpsUrlError(url, { required: true });
 // or on the other arrow when the image reaches the end of the list.
 async function move(index, step, direction, key) {
     const target = index + step;
-    const [image] = props.images.splice(index, 1);
-    props.images.splice(target, 0, image);
-    announcement.value = `Image moved to position ${target + 1} of ${props.images.length}`;
+    const next = [...props.images];
+    const [image] = next.splice(index, 1);
+    next.splice(target, 0, image);
+    emit("update-images", next);
+    announcement.value = `Image moved to position ${target + 1} of ${next.length}`;
     emit("change");
 
     await nextTick();
@@ -111,14 +115,15 @@ async function move(index, step, direction, key) {
 }
 
 function remove(index) {
-    props.images.splice(index, 1);
-    announcement.value = `Image ${index + 1} removed. ${props.images.length} left.`;
+    const next = props.images.filter((_, i) => i !== index);
+    emit("update-images", next);
+    announcement.value = `Image ${index + 1} removed. ${next.length} left.`;
     emit("change");
 }
 
 async function add() {
     const image = newImageForm();
-    props.images.push(image);
+    emit("update-images", [...props.images, image]);
     emit("change");
 
     await nextTick();
