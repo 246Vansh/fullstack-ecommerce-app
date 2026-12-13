@@ -1,4 +1,4 @@
-# Runs the frontend and backend test suites on every pull request and on
+# Runs the frontend and backend checks on pull requests to main and on
 # pushes to main. Every value below is a fake, CI-only setting: no GitHub
 # secrets are used, and nothing here can reach a development or production
 # database (the backend job talks only to its own throwaway MySQL container).
@@ -7,6 +7,7 @@ name: CI
 
 on:
   pull_request:
+    branches: [main]
   push:
     branches: [main]
 
@@ -34,7 +35,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 26
+          # Matches NODE_VERSION in render.yaml (production runtime).
+          node-version: 22.17.0
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -102,12 +104,17 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 26
+          # Matches NODE_VERSION in render.yaml (production runtime).
+          node-version: 22.17.0
           cache: pnpm
           cache-dependency-path: backend/pnpm-lock.yaml
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # Offline check: parses the schema, never connects to DATABASE_URL.
+      - name: Validate Prisma schema
+        run: pnpm exec prisma validate
 
       - name: Generate Prisma client
         run: pnpm prisma:generate
