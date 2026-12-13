@@ -5,3 +5,9 @@ node_modules/
 dist/
 uploads/
 *.stackdump
+
+# Local AI-assistant skills (machine-specific junctions)
+backend/.agents/
+backend/.claude/
+backend/.windsurf/
+backend/skills-lock.json
