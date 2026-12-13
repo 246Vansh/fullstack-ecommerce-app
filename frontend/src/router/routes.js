@@ -95,6 +95,49 @@ export const routes = [
         meta: { title: "Notifications", requiresAuth: true },
     },
 
+    // Customer service information pages (linked from the footer).
+    {
+        path: "/shipping",
+        name: "shipping",
+        component: () => import("@/pages/shippingPolicyPage.vue"),
+        meta: { title: "Shipping Policy" },
+    },
+
+    {
+        path: "/cancellation-refund",
+        name: "cancellation-refund",
+        component: () => import("@/pages/cancellationRefundPolicyPage.vue"),
+        meta: { title: "Cancellation & Refund Policy" },
+    },
+
+    {
+        path: "/about",
+        name: "about",
+        component: () => import("@/pages/aboutPage.vue"),
+        meta: { title: "About Us" },
+    },
+
+    {
+        path: "/contact",
+        name: "contact",
+        component: () => import("@/pages/contactPage.vue"),
+        meta: { title: "Contact Us" },
+    },
+
+    {
+        path: "/privacy",
+        name: "privacy",
+        component: () => import("@/pages/privacyPolicyPage.vue"),
+        meta: { title: "Privacy Policy" },
+    },
+
+    {
+        path: "/terms",
+        name: "terms",
+        component: () => import("@/pages/termsPage.vue"),
+        meta: { title: "Terms & Conditions" },
+    },
+
     {
         path: "/login",
         name: "login",

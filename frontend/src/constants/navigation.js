@@ -133,15 +133,49 @@ export const navigation = {
 
 
 // Footer Navigation
-// Only pages that exist are linked. There are no customer service,
-// company or legal pages yet, so those columns are empty and hidden.
-export const footerNavigation = {
-    products: [
-        { name: 'Bags', to: catalog({ subcategory: 'accessories-bags' }) },
-        { name: 'Tees', to: catalog({ subcategory: 'men-t-shirts' }) },
-        { name: 'Accessories', to: catalog({ category: 'accessories' }) },
-    ],
-    customerService: [],
-    company: [],
-    legal: [],
-}
+// One column per section, in this order. Every `to` is a named route from
+// router/routes.js (tests/footerNavigation.test.js checks this), never a
+// path string or "#". A section with no links is not rendered, so pages that
+// do not exist yet stay out of the footer. FAQs and Returns (Customer
+// Service) get their links in the same change that adds their routes.
+// About Us is listed under Customer Service.
+// The account pages need sign-in; the router guard sends guests to /login
+// and back here afterwards.
+export const footerNavigation = [
+    {
+        id: "shop",
+        title: "Shop",
+        links: [
+            { name: "Women", to: catalog({ category: "women" }) },
+            { name: "Men", to: catalog({ category: "men" }) },
+            { name: "All Products", to: catalog() },
+        ],
+    },
+    {
+        id: "customer-service",
+        title: "Customer Service",
+        links: [
+            { name: "Shipping Policy", to: { name: "shipping" } },
+            { name: "Cancellation & Refund Policy", to: { name: "cancellation-refund" } },
+            { name: "About Us", to: { name: "about" } },
+            { name: "Contact Us", to: { name: "contact" } },
+        ],
+    },
+    {
+        id: "account",
+        title: "My Account",
+        links: [
+            { name: "Profile", to: { name: "account" } },
+            { name: "Orders", to: { name: "orders" } },
+            { name: "Wishlist", to: { name: "wishlist" } },
+        ],
+    },
+    {
+        id: "about",
+        title: "About",
+        links: [
+            { name: "Privacy Policy", to: { name: "privacy" } },
+            { name: "Terms & Conditions", to: { name: "terms" } },
+        ],
+    },
+];
