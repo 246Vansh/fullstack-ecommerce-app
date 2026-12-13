@@ -13,12 +13,11 @@ matches the current code; the file and setting names are the source of truth.
 ## 1. Requirements
 
 - Node.js 22 (developed and tested with 22.17.0).
-- pnpm 11.28.2. In `backend/` it is pinned by `packageManager`
-  (`pnpm@11.28.2`), `devEngines` and the lockfile: started from pnpm 10 or 11,
-  or through Corepack, pnpm switches to 11.28.2 itself (pnpm 9 cannot install
-  this project). `frontend/` has **no** pin and uses whichever pnpm runs it, so
-  install 11.28.2 on the build machine (e.g. `npm install -g pnpm@11.28.2`)
-  and check `pnpm --version` prints `11.28.2` in both directories. Install with
+- pnpm 11.28.2. Both `backend/` and `frontend/` pin it with `packageManager`
+  (`pnpm@11.28.2`); `backend/` also pins it with `devEngines` and its
+  lockfile. Started from pnpm 10 or 11, or through Corepack, pnpm switches to
+  11.28.2 itself (pnpm 9 cannot install this project). Check
+  `pnpm --version` prints `11.28.2` in both directories. Install with
   `--frozen-lockfile` so the committed lockfiles are used exactly.
 - MySQL 8.4 (or TiDB Cloud Starter with `DATABASE_TIDB=true`, section 12.7),
   an empty database (first deploy) or one migrated by this project, and a
@@ -114,7 +113,7 @@ RESERVATION_EXPIRY_WORKER=false pnpm start   # node server.js, worker off (set i
 **Frontend** (in `frontend/`):
 
 ```sh
-pnpm --version                   # must print 11.28.2 (not enforced here; see section 1)
+pnpm --version                   # must print 11.28.2 (pinned by packageManager; see section 1)
 pnpm install --frozen-lockfile
 VITE_API_URL=https://api.shop.example.com/api pnpm run build
 ```
